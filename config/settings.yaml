@@ -1,0 +1,89 @@
+# Xiaozhu Quant Core 配置
+# 所有键都经过严格校验：拼错或未声明的键会在加载时报错。
+
+paths:
+  data_dir: data
+  reports_dir: reports
+  ledger_dir: ledger
+  snapshot_dir: data/config_snapshots
+
+data:
+  provider: synthetic           # synthetic | csv | tushare | akshare
+  benchmark: "000300.SH"        # 基准指数代码
+  benchmark_secondary: "000905.SH"
+  adj_policy: qfq               # unadjusted | qfq | hfq | adj_factor
+  tushare_calls_per_min: 400    # 10000 积分下的保守限流
+  csv_dir: data/csv
+  min_history_days: 60
+  start_date: "2021-01-04"
+  end_date: "2025-12-31"
+
+universe:
+  min_market_cap: 12000000000   # 元：120 亿总市值硬门禁
+  exclude_st: true
+  min_listing_days: 120
+  min_price: 2.0
+  exclude_suspended: true
+
+strategy:
+  name: trend_breakout
+  params:
+    breakout_days: 20
+    vol_mult: 1.5
+    roc_days: 60
+    min_roc: 0.0
+    regime_ma_days: 60
+
+execution:
+  initial_cash: 1000000.0
+  commission_rate: 0.0003
+  min_commission: 5.0
+  stamp_tax_rate: 0.0005        # 卖出单边
+  transfer_fee_rate: 0.00001
+  slippage_bps: 10.0
+  board_lot: 100
+
+risk:
+  risk_per_trade: 0.005         # 单笔风险预算：总权益的 0.5%
+  max_single_weight: 0.10       # 单票上限 10%
+  max_total_exposure: 0.80      # 总仓位上限
+  max_positions: 5
+  max_daily_loss: 0.02          # 单日亏损熔断
+  max_drawdown_stop: 0.20       # 组合回撤熔断
+  halt_resume_after_days: 10    # 熔断后 N 个交易日恢复
+  max_industry_positions: 3     # 同行业最多持仓数
+  cooldown_after_losses: 2      # 连续亏损 N 笔后冷却
+  cooldown_days: 3
+
+exit:
+  stop_atr_mult: 1.2
+  min_stop_pct: 0.010
+  max_stop_pct: 0.045
+  tp1_r: 1.0
+  tp1_fraction: 0.3333
+  tp2_r: 2.0
+  tp2_fraction: 0.3333
+  trailing_atr_mult: 1.5
+  max_hold_days: 15
+
+validation:
+  min_trades: 100
+  min_independent_days: 30
+  min_sample_years: 5.0
+  yearly_min_trades: 10
+  yearly_min_expectancy: 0.0
+  clustered_bootstrap: true
+  min_oos_trades: 100
+  min_profit_factor: 1.30
+  pessimistic_extra_cost_pct: 0.003
+  bootstrap_iters: 2000
+  bootstrap_seed: 42
+  max_drawdown: 0.25
+  top1_profit_share_max: 0.40
+  top3_profit_share_max: 0.70
+  require_benchmark_excess: true
+  param_perturbation_pct: 0.20
+  require_param_robust: true
+
+paper:
+  enabled: false

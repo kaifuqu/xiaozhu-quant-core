@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小猪量化操作台 · 看状态、跑测试、查结果</title>
+<style>
+  :root {
+    --bg: #061017;
+    --bg-2: #0a1822;
+    --panel: rgba(13, 33, 44, 0.82);
+    --panel-2: rgba(17, 42, 54, 0.76);
+    --line: rgba(121, 194, 211, 0.18);
+    --text: #e7f4f7;
+    --muted: #8ba9b1;
+    --cyan: #45d8ee;
+    --cyan-2: #26a9c7;
+    --green: #62e5a4;
+    --red: #ff7d8c;
+    --amber: #ffd166;
+    --shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
+    --radius: 16px;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--text);
+    background:
+      radial-gradient(circle at 8% -10%, rgba(69,216,238,.18), transparent 34%),
+      radial-gradient(circle at 90% 8%, rgba(98,229,164,.12), transparent 30%),
+      linear-gradient(145deg, #061017 0%, #091a24 55%, #061119 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: .22;
+    background-image: linear-gradient(rgba(255,255,255,.03) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(255,255,255,.03) 1px, transparent 1px);
+    background-size: 34px 34px;
+    mask-image: linear-gradient(to bottom, black, transparent 75%);
+  }
+  .app { width: min(1500px, calc(100% - 36px)); margin: 0 auto; padding: 22px 0 70px; position: relative; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark {
+    width: 44px; height: 44px; display: grid; place-items: center; border-radius: 13px;
+    background: linear-gradient(145deg, var(--cyan), #1b7fad);
+    box-shadow: 0 0 28px rgba(69,216,238,.35);
+    font-weight: 800; letter-spacing: .06em; color: #061017;
+  }
+  .brand-title { font-size: 18px; font-weight: 700; letter-spacing: .02em; }
+  .brand-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .top-actions { display: flex; align-items: center; gap: 10px; }
+  .conn { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--amber); box-shadow: 0 0 9px currentColor; color: var(--amber); }
+  .dot.ok { background: var(--green); color: var(--green); }
+  .dot.bad { background: var(--red); color: var(--red); }
+  .btn, .icon-btn {
+    border: 1px solid var(--line); color: var(--text); background: rgba(255,255,255,.045);
+    border-radius: 10px; padding: 9px 13px; font: inherit; font-size: 13px; cursor: pointer;
+    transition: .18s ease; white-space: nowrap;
+  }
+  .btn:hover, .icon-btn:hover { border-color: rgba(69,216,238,.6); background: rgba(69,216,238,.09); transform: translateY(-1px); }
+  .btn.primary { border-color: rgba(69,216,238,.48); background: linear-gradient(145deg, rgba(69,216,238,.2), rgba(38,169,199,.16)); }
+  .btn.danger { border-color: rgba(255,125,140,.45); color: #ffd8dc; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+  .tabs { display: flex; gap: 8px; padding: 6px; border: 1px solid var(--line); background: rgba(8,24,33,.62); border-radius: 14px; margin-bottom: 20px; overflow-x: auto; }
+  .tab { border: 0; background: transparent; color: var(--muted); padding: 10px 16px; border-radius: 9px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .tab.active { background: linear-gradient(145deg, rgba(69,216,238,.18), rgba(69,216,238,.07)); color: var(--text); box-shadow: inset 0 0 0 1px rgba(69,216,238,.2); }
+  .panel { display: none; animation: rise .25s ease both; }
+  .panel.active { display: block; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .hero-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin-bottom: 16px; }
+  .card {
+    background: linear-gradient(160deg, var(--panel), var(--panel-2));
+    border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+    padding: 17px; position: relative; overflow: hidden;
+  }
+  .card::after { content: ""; position: absolute; inset: 0 auto auto 0; width: 100%; height: 1px; background: linear-gradient(90deg, rgba(69,216,238,.7), transparent 55%); }
+  .card-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .13em; margin-bottom: 9px; }
+  .card-value { font-size: 18px; font-weight: 650; line-height: 1.25; word-break: break-word; }
+  .card-sub { color: var(--muted); font-size: 12px; margin-top: 8px; line-height: 1.55; }
+  .status { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 650; padding: 5px 9px; border-radius: 999px; border: 1px solid var(--line); }
+  .status.pass, .status.ok, .status.success { color: var(--green); border-color: rgba(98,229,164,.35); background: rgba(98,229,164,.08); }
+  .status.fail, .status.bad, .status.failed { color: var(--red); border-color: rgba(255,125,140,.35); background: rgba(255,125,140,.08); }
+  .status.warn, .status.running { color: var(--amber); border-color: rgba(255,209,102,.35); background: rgba(255,209,102,.08); }
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 22px 0 11px; }
+  .section-title { font-size: 15px; font-weight: 700; letter-spacing: .02em; }
+  .section-hint { color: var(--muted); font-size: 12px; }
+  .two-col { display: grid; grid-template-columns: 1.15fr .85fr; gap: 14px; }
+  .three-col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .gate-checks { display: grid; gap: 7px; margin-top: 12px; max-height: 350px; overflow: auto; padding-right: 4px; }
+  .check-row { display: grid; grid-template-columns: minmax(150px, 1fr) 72px minmax(80px, .8fr); gap: 9px; align-items: center; padding: 8px 9px; border: 1px solid rgba(255,255,255,.055); border-radius: 9px; background: rgba(0,0,0,.12); font-size: 12px; }
+  .mono { font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace; }
+  .empty { color: var(--muted); font-size: 13px; padding: 14px 0; }
+  .quick-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+  .quick {
+    text-align: left; padding: 14px; min-height: 86px; border-radius: 13px; border: 1px solid var(--line);
+    background: linear-gradient(160deg, rgba(18,45,58,.9), rgba(11,28,37,.85)); color: var(--text);
+    cursor: pointer; transition: .18s ease; font: inherit;
+  }
+  .quick:hover { transform: translateY(-2px); border-color: rgba(69,216,238,.55); box-shadow: 0 10px 26px rgba(0,0,0,.23); }
+  .quick-title { font-size: 13px; font-weight: 700; margin-bottom: 7px; }
+  .quick-desc { color: var(--muted); font-size: 11px; line-height: 1.45; }
+  .run-layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 14px; align-items: start; }
+  .form-card { position: sticky; top: 14px; }
+  .form-grid { display: grid; gap: 11px; }
+  label { display: grid; gap: 6px; color: var(--muted); font-size: 11px; letter-spacing: .02em; }
+  input, select, textarea {
+    width: 100%; border: 1px solid var(--line); border-radius: 9px; background: rgba(3,13,19,.7);
+    color: var(--text); padding: 10px 11px; font: inherit; font-size: 12px; outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: rgba(69,216,238,.62); box-shadow: 0 0 0 3px rgba(69,216,238,.08); }
+  textarea { resize: vertical; min-height: 70px; }
+  .checks { display: flex; flex-wrap: wrap; gap: 9px 13px; padding: 6px 0; }
+  .checks label { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; }
+  .checks input { width: auto; accent-color: var(--cyan); }
+  .console-card { min-height: 560px; display: flex; flex-direction: column; }
+  .console-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .console { flex: 1; min-height: 470px; margin: 0; padding: 15px; border-radius: 12px; border: 1px solid rgba(69,216,238,.14); background: #020a0f; color: #b9e8ef; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.55 "Cascadia Code", Consolas, monospace; }
+  .job-meta { color: var(--muted); font-size: 11px; line-height: 1.6; margin-top: 9px; }
+  .toolbar { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+  .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid rgba(255,255,255,.055); }
+  th { color: var(--muted); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; background: rgba(0,0,0,.18); }
+  tr:last-child td { border-bottom: 0; }
+  td.actions { text-align: right; white-space: nowrap; }
+  .mini { padding: 5px 8px; font-size: 11px; border-radius: 7px; }
+  .modal { position: fixed; inset: 0; z-index: 20; display: none; place-items: center; padding: 22px; background: rgba(0,0,0,.62); backdrop-filter: blur(5px); }
+  .modal.open { display: grid; }
+  .modal-box { width: min(1120px, 94vw); max-height: 86vh; display: flex; flex-direction: column; background: #07161f; border: 1px solid rgba(69,216,238,.28); border-radius: 16px; box-shadow: 0 28px 90px rgba(0,0,0,.55); }
+  .modal-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 14px 17px; border-bottom: 1px solid var(--line); }
+  .modal-title { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal-body { overflow: auto; padding: 0; }
+  .modal-body pre { margin: 0; padding: 17px; white-space: pre-wrap; word-break: break-word; color: #c7e7ed; font: 12px/1.55 "Cascadia Code", Consolas, monospace; }
+  .toast { position: fixed; right: 20px; bottom: 20px; z-index: 30; max-width: 360px; padding: 12px 15px; border-radius: 11px; border: 1px solid rgba(69,216,238,.4); background: #09232d; box-shadow: var(--shadow); font-size: 12px; opacity: 0; transform: translateY(8px); pointer-events: none; transition: .2s ease; }
+  .toast.show { opacity: 1; transform: none; }
+  code { color: #baf2fb; }
+  .kicker { color: var(--cyan); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; margin-bottom: 8px; }
+  @media (max-width: 1100px) { .hero-grid { grid-template-columns: repeat(2, minmax(0,1fr)); } .quick-grid { grid-template-columns: repeat(3, minmax(0,1fr)); } .run-layout { grid-template-columns: 1fr; } .form-card { position: static; } .two-col { grid-template-columns: 1fr; } }
+  @media (max-width: 700px) { .app { width: calc(100% - 22px); } .topbar { align-items: flex-start; flex-direction: column; } .hero-grid, .quick-grid, .three-col { grid-template-columns: 1fr; } .check-row { grid-template-columns: 1fr 64px; } .check-row .check-detail { grid-column: 1 / -1; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">量</div>
+      <div>
+        <div class="brand-title">小猪量化操作台</div>
+        <div class="brand-sub">本地操作台：看状态、跑测试、查结果</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="conn"><span id="connDot" class="dot"></span><span id="connText">连接中</span></span>
+      <button class="btn" id="refreshBtn">重新载入</button>
+    </div>
+  </header>
+
+  <nav class="tabs" aria-label="主导航">
+    <button class="tab active" data-tab="dashboard">首页</button>
+    <button class="tab" data-tab="run">自己操作</button>
+    <button class="tab" data-tab="reports">看结果</button>
+    <button class="tab" data-tab="prereg">先定规矩</button>
+    <button class="tab" data-tab="health">检查与设置</button>
+  </nav>
+
+  <section class="panel active" id="tab-dashboard">
+    <div class="hero-grid">
+      <div class="card"><div class="card-label">当前设置编号</div><div class="card-value mono" id="configHash">--</div><div class="card-sub" id="configPath">--</div></div>
+      <div class="card"><div class="card-label">数据来源 / 对比指数</div><div class="card-value" id="providerText">--</div><div class="card-sub" id="rangeText">--</div></div>
+      <div class="card"><div class="card-label">上次审核</div><div class="card-value" id="gateText">--</div><div class="card-sub" id="gateSub">--</div></div>
+      <div class="card"><div class="card-label">系统检查</div><div class="card-value" id="healthText">--</div><div class="card-sub" id="healthSub">--</div></div>
+    </div>
+    <div class="two-col">
+      <div class="card">
+        <div class="kicker">上次审核明细</div>
+        <div class="section-head" style="margin-top:0"><div class="section-title" id="gateTitle">上一次审核</div><div class="section-hint" id="gateTime">--</div></div>
+        <div id="gateChecks" class="gate-checks"></div>
+      </div>
+      <div class="card">
+        <div class="kicker">相关文件</div>
+        <div class="section-head" style="margin-top:0"><div class="section-title">刚刚生成的文件</div><div class="section-hint">结果报告 / 指标 / 已登记实验</div></div>
+        <div id="evidenceBody"></div>
+      </div>
+    </div>
+    <div class="section-head"><div class="section-title">常用操作</div><div class="section-hint">点一下就会开始跑，过程直接显示在页面上</div></div>
+    <div class="quick-grid">
+      <button class="quick" data-quick="test"><div class="quick-title">01 · 跑一遍测试</div><div class="quick-desc">检查整套程序有没有坏，通常几秒钟</div></button>
+      <button class="quick" data-quick="demo"><div class="quick-title">02 · 用假数据完整走一遍</div><div class="quick-desc">造一份模拟行情，把回测、审核、报告全走一遍</div></button>
+      <button class="quick" data-quick="doctor"><div class="quick-title">03 · 检查系统是否正常</div><div class="quick-desc">看设置、数据是不是太旧、磁盘和备份有没有问题</div></button>
+      <button class="quick" data-quick="tushare"><div class="quick-title">04 · 用真实数据小试一下</div><div class="quick-desc">只拿两只股票跑一次，确认真实数据能接进来</div></button>
+      <button class="quick" data-quick="judge"><div class="quick-title">05 · 用真实数据正式审核</div><div class="quick-desc">固定 80 只股票，从 2021 跑到 2025，时间会比较久</div></button>
+      <button class="quick" data-quick="paper"><div class="quick-title">06 · 更新模拟账户</div><div class="quick-desc">把模拟账户推进到最新一天，并记账</div></button>
+    </div>
+    <div class="section-head"><div class="section-title">最近生成的结果</div><button class="btn mini" data-goto="reports">看全部文件</button></div>
+    <div class="table-wrap"><table><thead><tr><th>文件名</th><th>放在哪里</th><th>最后修改</th></tr></thead><tbody id="recentReports"></tbody></table></div>
+  </section>
+
+  <section class="panel" id="tab-run">
+    <div class="run-layout">
+      <div class="card form-card">
+        <div class="kicker">运行设置</div>
+        <div class="section-head" style="margin:0 0 14px"><div class="section-title">这次要做什么</div></div>
+        <div class="form-grid">
+          <label>要做的事<select id="action">
+            <option value="demo">用假数据完整走一遍</option><option value="backtest">只做回测</option><option value="validate">回测并做完整审核</option>
+            <option value="paper">更新模拟账户</option><option value="doctor">检查系统是否正常</option><option value="test">跑一遍自动测试</option>
+            <option value="config_snapshot">保存当前设置</option><option value="config_list">查看已保存的设置</option><option value="config_table">查看参数表</option>
+            <option value="prereg_list">查看已登记的实验</option><option value="agent_brief">生成研究简报</option><option value="agent_prereg_audit">检查实验有没有登记</option>
+          </select></label>
+          <label>用哪份设置文件<input id="config" placeholder="config/settings.yaml"></label>
+          <label>数据从哪来<select id="provider"><option value="">按设置文件来</option><option value="synthetic">假数据</option><option value="tushare">真实数据（Tushare）</option><option value="csv">本地 CSV 文件</option></select></label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:9px">
+            <label>从哪天开始<input id="start" type="date"></label><label>到哪天结束<input id="end" type="date"></label>
+          </div>
+          <label>用哪套买卖规则<input id="strategy" placeholder="跟随配置"></label>
+          <label>股票代码（用逗号分开）<textarea id="symbols" placeholder="000001.SZ,600000.SH"></textarea></label>
+          <label>本次结果文件名开头<input id="stem" placeholder="例如 my_check"></label>
+          <label>备注名（可选）<input id="label" placeholder="可选"></label>
+          <div class="checks">
+            <label><input type="checkbox" id="with_perturbation">换几个参数再测一遍</label>
+            <label><input type="checkbox" id="with_walkforward">分几段历史轮流验证</label>
+            <label><input type="checkbox" id="live_approved">我已人工看过（只做记录）</label>
+            <label><input type="checkbox" id="report">保存报告文件</label>
+            <label><input type="checkbox" id="enable" checked>让模拟账户接受这次更新</label>
+          </div>
+          <button class="btn primary" id="runBtn">开始执行</button>
+          <button class="btn danger" id="cancelBtn" disabled>停止正在跑的任务</button>
+        </div>
+        <div class="job-meta" id="jobMeta">还没有开始跑</div>
+      </div>
+      <div class="card console-card">
+        <div class="console-head"><div><div class="kicker">实时输出</div><div class="section-title" id="consoleTitle">还没有开始</div></div><div class="toolbar"><button class="btn mini" id="clearLog">清空屏幕</button></div></div>
+        <pre class="console" id="log">准备好了。所有任务都在你自己的电脑上跑，内容不会发到外地。</pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-reports">
+    <div class="card">
+      <div class="section-head" style="margin-top:0"><div><div class="kicker">结果文件</div><div class="section-title">生成的结果和文件</div></div><button class="btn" id="refreshReports">重新载入文件列表</button></div>
+      <div class="toolbar" style="margin-bottom:12px"><input id="reportFilter" placeholder="文件名里带什么字就搜什么，例如 gate、tushare、metrics" style="max-width:390px"></div>
+      <div class="table-wrap"><table><thead><tr><th>文件名</th><th>放在哪里</th><th>大小</th><th>最后修改</th><th style="text-align:right">可以做什么</th></tr></thead><tbody id="reportRows"></tbody></table></div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-prereg">
+    <div class="two-col">
+      <div class="card">
+        <div class="kicker">先定规矩</div>
+        <div class="section-head" style="margin-top:0"><div class="section-title">登记一个新实验</div><div class="section-hint">先把标准写清楚，再开始跑，防止事后改标准</div></div>
+        <div class="form-grid">
+          <label>你想验证什么<textarea id="hypothesis" placeholder="例如：高动量突破在 2021–2025 沪深300上有正期望"></textarea></label>
+          <label>必须达到的标准（不要改格式）<textarea id="criteria" class="mono" style="min-height:150px"></textarea></label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:9px"><label>历史从哪天开始<input id="sampleStart" type="date"></label><label>历史到哪天结束<input id="sampleEnd" type="date"></label></div>
+          <label>规则版本号（可留空）<input id="ruleVersion" placeholder="跟随策略"></label>
+          <button class="btn primary" id="preregBtn">登记这个实验</button>
+        </div>
+      </div>
+      <div class="card"><div class="kicker">已登记实验</div><div class="section-head" style="margin-top:0"><div class="section-title">已经登记过的实验</div><button class="btn mini" id="refreshPrereg">重新载入</button></div><div id="preregList"></div></div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-health">
+    <div class="three-col">
+      <div class="card"><div class="kicker">系统检查</div><div class="section-head" style="margin-top:0"><div class="section-title">系统检查</div><button class="btn mini" id="runDoctorTop">再检查一次</button></div><div id="healthChecks"></div></div>
+      <div class="card"><div class="kicker">模拟账户</div><div class="section-head" style="margin-top:0"><div class="section-title">模拟账户状态</div></div><div id="paperState"></div></div>
+      <div class="card"><div class="kicker">真实数据股票名单</div><div class="section-head" style="margin-top:0"><div class="section-title">正式审核用的股票名单</div></div><div id="symbolBox" class="mono" style="font-size:11px;line-height:1.6;word-break:break-all"></div></div>
+    </div>
+    <div class="section-head"><div class="section-title">当前设置内容</div><div class="section-hint">这里不会显示账号密钥</div></div>
+    <div class="card"><pre class="console" id="configJson" style="min-height:230px"></pre></div>
+  </section>
+</div>
+
+<div class="modal" id="fileModal">
+  <div class="modal-box">
+    <div class="modal-head"><div class="modal-title" id="modalTitle">文件内容</div><div class="toolbar"><a class="btn mini" id="downloadLink" href="#">存到本机</a><button class="btn mini" id="closeModal">关掉</button></div></div>
+    <div class="modal-body"><pre id="modalBody"></pre></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const state = { overview: null, jobId: null, timer: null, artifacts: [] };
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n/1024).toFixed(1)} KB` : `${(n/1048576).toFixed(1)} MB`;
+const fmtTime = (s) => s ? new Date(s).toLocaleString('zh-CN', {hour12:false}) : '--';
+function toast(message) { const el=$('toast'); el.textContent=message; el.classList.add('show'); setTimeout(()=>el.classList.remove('show'), 2600); }
+const actionLabels = {test:'跑一遍自动测试', demo:'用假数据完整走一遍', backtest:'只做回测', validate:'回测并做完整审核', paper:'更新模拟账户', doctor:'检查系统是否正常', config_snapshot:'保存当前设置', config_list:'查看已保存的设置', config_table:'查看参数表', prereg_list:'查看已登记的实验', prereg_add:'登记实验', agent_brief:'生成研究简报', agent_prereg_audit:'检查实验有没有登记'};
+const sourceLabels = {synthetic:'假数据', tushare:'真实数据', csv:'本地文件'};
+const rootLabels = {reports:'结果文件', docs:'说明文档', ledger:'账本', paper:'模拟账户', agent:'研究简报'};
+const criteriaLabels = {min_trades:'最少交易笔数', min_independent_days:'最少独立交易日', min_sample_years:'最少样本年数', min_profit_factor:'最低盈亏比', yearly_min_trades:'每年最少交易笔数'};
+const checkLabels = {'metrics_trades_consistency':'指标和交易明细能对上','data_contract':'数据来源和字段够不够','min_trades':'交易笔数够不够','min_independent_days':'独立交易日够不够','min_sample_years':'样本年数够不够','yearly_stability':'每年表现稳不稳','pessimistic_expectancy>0':'扣掉额外成本后还赚不赚','profit_factor':'总赚和总亏的比例','bootstrap_ci_lower>0':'最差情况下是否还大于零','max_drawdown':'最大亏损有没有超限','top1_concentration':'利润是不是靠一笔交易','top3_concentration':'利润是不是靠三笔交易','benchmark_excess>0':'有没有跑赢对比指数','param_robustness':'参数换一换还稳不稳','preregistered':'有没有提前登记实验','multiple_testing':'尝试太多次后还剩多少说服力','oos_walkforward':'没见过的数据上表现如何','config_rule_consistency':'结果和当前设置对不对得上','human_live_approval':'有没有人工确认','config':'设置文件能不能正常读','calendar':'交易日历有没有问题','data_freshness':'数据是不是太旧','data_freshness_tushare':'真实数据是不是太旧','disk_space':'硬盘空间够不够','config_snapshot':'有没有保存过设置','heartbeat':'程序有没有正常心跳'};
+function actionLabel(v) { return actionLabels[String(v||'')] || String(v||''); }
+function rootLabel(v) { return rootLabels[String(v||'')] || String(v||''); }
+function criteriaText(c) { return Object.entries(c||{}).map(([k,v])=>`${criteriaLabels[String(k)]||k}：${v}`).join('；') || '--'; }
+function friendlyName(v) { return checkLabels[String(v||'')] || String(v||''); }
+function statusLabel(v) { const s=String(v||'').toUpperCase(); if(s==='PASS') return '通过'; if(s==='OK') return '正常'; if(s==='SUCCESS') return '成功'; if(s==='FAIL'||s==='FAILED') return '失败'; if(s==='REJECT') return '不允许'; if(s==='WARN') return '要注意'; if(s==='RUNNING') return '正在跑'; if(s==='CANCELLED') return '已停止'; if(s==='NO GATE') return '还没有'; return String(v||'--'); }
+function statusClass(v) { v=String(v||'').toLowerCase(); return v.includes('pass')||v==='ok'||v==='success' ? 'pass' : v.includes('fail')||v.includes('reject')||v==='bad'||v==='failed' ? 'fail' : v==='running' ? 'running' : 'warn'; }
+async function api(path, opts) { const r=await fetch(path, opts); const text=await r.text(); let data; try { data=JSON.parse(text); } catch { data={error:text}; } if(!r.ok) throw new Error(data.error || `HTTP ${r.status}`); return data; }
+
+async function loadOverview() {
+  try {
+    const o = await api('/api/overview'); state.overview=o;
+    $('connDot').className='dot ok'; $('connText').textContent='本地服务正常';
+    const cfg=o.settings||{}, data=cfg.data||{}, val=cfg.validation||{};
+    $('configHash').textContent=o.config_hash||'--'; $('configPath').textContent=o.config_path||'--';
+    $('providerText').textContent=`${sourceLabels[data.provider]||data.provider||'--'} / ${data.benchmark||'--'}`;
+    $('rangeText').textContent=`${data.start_date||'--'} 到 ${data.end_date||'--'} · 复权方式：${data.adj_policy||'--'}`;
+    const g=o.latest_gate; const verdict=g?.verdict||'NO GATE'; $('gateText').textContent=statusLabel(verdict);
+    $('gateText').className='card-value status '+statusClass(verdict);
+    $('gateSub').textContent=g?(`有 ${(g.failing||[]).length} 项没过 · ${fmtTime(g._mtime)}`):'还没有生成审核结果';
+    const h=o.health; $('healthText').textContent=h?.ok?'正常':'有问题'; $('healthText').className='card-value status '+statusClass(h?.ok?'ok':'fail');
+    const fails=(h?.checks||[]).filter(c=>c.status==='FAIL').length; $('healthSub').textContent=`检查了 ${(h?.checks||[]).length} 项 · ${fails} 项没过`;
+    if(!$('config').value) $('config').value=o.config_path||'config/settings.yaml';
+    if(!$('start').value) $('start').value=data.start_date||'';
+    if(!$('end').value) $('end').value=data.end_date||'';
+    if(!$('strategy').value) $('strategy').value=(cfg.strategy||{}).name||'';
+    if(!$('symbols').value) $('symbols').value=o.symbols||'';
+    if(!$('criteria').value) $('criteria').value=JSON.stringify({min_trades:val.min_trades??100,min_independent_days:val.min_independent_days??30,min_sample_years:val.min_sample_years??5.0,min_profit_factor:val.min_profit_factor??1.3,yearly_min_trades:val.yearly_min_trades??10},null,2);
+    if(!$('sampleStart').value) $('sampleStart').value=data.start_date||'';
+    if(!$('sampleEnd').value) $('sampleEnd').value=data.end_date||'';
+    renderDashboard(o); renderReports(o.artifacts||[]); renderPrereg(o.prereg||[]); renderHealth(o); renderConfig(o);
+  } catch(e) { $('connDot').className='dot bad'; $('connText').textContent='连不上本地服务'; toast(e.message); }
+}
+
+function renderDashboard(o) {
+  const g=o.latest_gate;
+  if(g) {
+    $('gateTitle').textContent=`${statusLabel(g.verdict||'--')} · ${(g.failing||[]).length} 项没过`;
+    $('gateTime').textContent=fmtTime(g._mtime);
+    const checks=g.checks||[];
+    $('gateChecks').innerHTML=checks.length?checks.map(c=>`<div class="check-row"><span class="mono">${esc(friendlyName(c.name))}</span><span class="status ${statusClass(c.result)}">${esc(statusLabel(c.result))}</span><span class="check-detail">${esc(c.detail||'')}</span></div>`).join(''):'<div class="empty">报告里没有逐项明细</div>';
+  } else {
+    $('gateTitle').textContent='还没有审核结果'; $('gateTime').textContent='--'; $('gateChecks').innerHTML='<div class="empty">先跑一次“用假数据完整走一遍”或“回测并做完整审核”</div>';
+  }
+  const metrics=o.latest_metrics, report=o.latest_report;
+  $('evidenceBody').innerHTML=`
+    <div style="display:grid;gap:10px">
+      <div class="card-sub">指标文件：<span class="mono">${esc(metrics?metrics._file:'还没有')}</span></div>
+      <div class="card-sub">结果报告：<span class="mono">${esc(report?report.path:'还没有')}</span></div>
+      <div class="card-sub">已经登记的实验：<b>${o.prereg?.length||0}</b> 个</div>
+      ${report?`<button class="btn" data-view="${esc(report.path)}">打开最新报告</button>`:''}
+    </div>`;
+  const rows=(o.artifacts||[]).filter(f=>f.root==='reports').slice(0,8);
+  $('recentReports').innerHTML=rows.length?rows.map(f=>`<tr><td class="mono">${esc(f.name)}</td><td>${esc(rootLabel(f.root))}</td><td>${fmtTime(f.mtime)}</td></tr>`).join(''):'<tr><td colspan="3" class="empty">还没有结果文件</td></tr>';
+}
+
+function renderReports(files) {
+  state.artifacts=files;
+  const q=($('reportFilter').value||'').toLowerCase();
+  const rows=(files||[]).filter(f=>!q || f.path.toLowerCase().includes(q) || f.name.toLowerCase().includes(q));
+  $('reportRows').innerHTML=rows.length?rows.map(f=>`<tr><td class="mono">${esc(f.path)}</td><td>${esc(rootLabel(f.root))}</td><td>${fmtBytes(f.size)}</td><td>${fmtTime(f.mtime)}</td><td class="actions"><button class="btn mini" data-view="${esc(f.path)}">打开看看</button> <a class="btn mini" href="/api/file?path=${encodeURIComponent(f.path)}&download=1">存到本机</a></td></tr>`).join(''):'<tr><td colspan="5" class="empty">没有找到对应文件</td></tr>';
+}
+
+function renderPrereg(rows) {
+  $('preregList').innerHTML=rows.length?rows.map(r=>`<div class="card" style="margin-bottom:9px;padding:12px"><div class="mono" style="font-size:11px;color:var(--cyan)">实验编号：${esc(r.experiment_id)}</div><div style="font-size:13px;font-weight:650;margin:6px 0">${esc(r.hypothesis||'')}</div><div class="card-sub">策略：${esc(r.strategy_name)} · 规则版本：${esc(r.rule_version)} · 历史区间：${esc(r.sample_start)} 到 ${esc(r.sample_end)}</div><div class="card-sub">通过标准：${esc(criteriaText(r.criteria))}</div></div>`).join(''):'<div class="empty">还没有登记过实验</div>';
+}
+
+function renderHealth(o) {
+  const h=o.health||{checks:[]};
+  $('healthChecks').innerHTML=(h.checks||[]).map(c=>`<div class="check-row" style="margin-bottom:7px"><span class="mono">${esc(friendlyName(c.name))}</span><span class="status ${statusClass(c.status)}">${esc(statusLabel(c.status))}</span><span class="check-detail">${esc(c.detail||'')}</span></div>`).join('')||'<div class="empty">还没有检查结果</div>';
+  const p=o.paper_state;
+  $('paperState').innerHTML=p?`<div class="card-sub">最新日期：${esc(p.last_date||'--')}</div><div class="card-sub">总资产：${esc(p.equity??'--')}</div><div class="card-sub">现金：${esc(p.cash??'--')}</div><div class="card-sub">完成交易：${esc(p.n_trades??'--')} 笔</div><div class="card-sub">审核结论：${esc(statusLabel(p.gate_verdict||'未记录'))}</div>`:'<div class="empty">还没有更新过模拟账户</div>';
+  $('symbolBox').textContent=o.symbols||'（没有找到正式审核用的股票名单）';
+}
+function renderConfig(o) { $('configJson').textContent=JSON.stringify(o.settings||{},null,2); }
+
+function formParams() {
+  const p = {
+    config: $('config').value.trim(), provider: $('provider').value, start: $('start').value, end: $('end').value,
+    strategy: $('strategy').value.trim(), symbols: $('symbols').value.trim(), stem: $('stem').value.trim(),
+    label: $('label').value.trim(), with_perturbation: $('with_perturbation').checked,
+    with_walkforward: $('with_walkforward').checked, live_approved: $('live_approved').checked,
+    report: $('report').checked, enable: $('enable').checked,
+  };
+  Object.keys(p).forEach(k=>{ if(p[k]==='' || p[k]===false) delete p[k]; });
+  return p;
+}
+async function startJob(action, params) {
+  if(state.jobId) return toast('已经有一个任务在跑，请等它结束，或先点“停止正在跑的任务”');
+  $('log').textContent='启动中...\n';
+  try {
+    const res=await api('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,params})});
+    state.jobId=res.job.job_id; $('consoleTitle').textContent=`${actionLabel(action)} · ${state.jobId}`;
+    $('runBtn').disabled=true; $('cancelBtn').disabled=false; $('jobMeta').textContent=`已经开始：${actionLabel(action)} · 编号 ${state.jobId}`;
+    tabTo('run'); pollJob();
+  } catch(e) { toast(e.message); $('runBtn').disabled=false; $('cancelBtn').disabled=true; }
+}
+async function pollJob() {
+  if(!state.jobId) return;
+  try {
+    const j=await api(`/api/jobs/${state.jobId}`);
+    $('log').textContent=j.output||'(无输出)'; $('log').scrollTop=$('log').scrollHeight;
+    $('jobMeta').innerHTML=`任务编号 <span class="mono">${esc(j.job_id)}</span> · 状态：<span class="status ${statusClass(j.status)}">${esc(statusLabel(j.status))}</span> · 退出码=${esc(j.exit_code??'--')}`;
+    if(j.status==='running') state.timer=setTimeout(pollJob,900);
+    else { state.jobId=null; clearTimeout(state.timer); $('runBtn').disabled=false; $('cancelBtn').disabled=true; setTimeout(loadOverview,700); toast(`任务结束：${statusLabel(j.status)}`); }
+  } catch(e) { toast(e.message); state.jobId=null; $('runBtn').disabled=false; $('cancelBtn').disabled=true; }
+}
+function tabTo(name) {
+  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+  document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active',p.id==='tab-'+name));
+}
+function runQuick(kind) {
+  const base=formParams();
+  if(kind==='test') return startJob('test',base);
+  if(kind==='demo') return startJob('demo',base);
+  if(kind==='doctor') return startJob('doctor',{config:base.config});
+  if(kind==='tushare') return startJob('validate',{...base,provider:'tushare',symbols:'000001.SZ,600000.SH',stem:'tushare_check'});
+  if(kind==='judge') return startJob('validate',{...base,provider:'tushare',symbols:state.overview?.symbols||base.symbols,start:'2021-01-04',end:'2025-12-31',with_perturbation:true,with_walkforward:true,live_approved:true,stem:'tushare_judge'});
+  if(kind==='paper') return startJob('paper',{...base,enable:true});
+}
+async function showFile(path) {
+  $('modalTitle').textContent=path; $('modalBody').textContent='加载中...'; $('downloadLink').href=`/api/file?path=${encodeURIComponent(path)}&download=1`; $('fileModal').classList.add('open');
+  try { const r=await fetch(`/api/file?path=${encodeURIComponent(path)}`); const t=await r.text(); $('modalBody').textContent=t; } catch(e) { $('modalBody').textContent=e.message; }
+}
+
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>tabTo(b.dataset.tab));
+document.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>tabTo(b.dataset.goto));
+document.querySelectorAll('[data-quick]').forEach(b=>b.onclick=()=>runQuick(b.dataset.quick));
+document.addEventListener('click',(e)=>{
+  const v=e.target.closest('[data-view]'); if(v) showFile(v.dataset.view);
+  if(e.target.closest('#closeModal')) $('fileModal').classList.remove('open');
+});
+$('fileModal').onclick=(e)=>{ if(e.target.id==='fileModal') e.currentTarget.classList.remove('open'); };
+$('refreshBtn').onclick=loadOverview;
+$('refreshReports').onclick=loadOverview;
+$('refreshPrereg').onclick=loadOverview;
+$('runDoctorTop').onclick=()=>startJob('doctor',{config:$('config').value.trim()});
+$('reportFilter').oninput=()=>renderReports(state.artifacts);
+$('runBtn').onclick=()=>startJob($('action').value,formParams());
+$('cancelBtn').onclick=async()=>{ if(!state.jobId) return; try { await api(`/api/jobs/${state.jobId}/cancel`,{method:'POST',body:'{}'}); toast('已经请求停止，等它退出来'); } catch(e){toast(e.message);} };
+$('clearLog').onclick=()=>{ $('log').textContent=''; };
+$('preregBtn').onclick=async()=>{
+  let criteria; try { criteria=JSON.parse($('criteria').value); } catch(e) { return toast('审核标准格式不对，请保持大括号和引号'); }
+  const params={config:$('config').value.trim(),hypothesis:$('hypothesis').value.trim(),criteria:JSON.stringify(criteria),sample_start:$('sampleStart').value,sample_end:$('sampleEnd').value,rule_version:$('ruleVersion').value.trim()};
+  Object.keys(params).forEach(k=>{if(!params[k]) delete params[k];});
+  startJob('prereg_add',params);
+};
+loadOverview();
+setInterval(()=>{ if(!state.jobId) loadOverview(); }, 30000);
+</script>
+</body>
+</html>

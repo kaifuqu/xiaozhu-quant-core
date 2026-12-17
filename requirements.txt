@@ -1,0 +1,6 @@
+numpy
+pandas
+pyyaml
+# 可选：真实数据接入（未安装时系统仍可使用 CSV / 合成数据运行）
+# tushare
+# akshare

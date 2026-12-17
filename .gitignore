@@ -1,0 +1,20 @@
+# xq runtime / local artifacts
+data/
+reports/
+ledger/
+docs/*.pdf
+docs/*.html
+.pytest_cache/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+build/
+dist/
+.venv/
+_pyenv/
+.env
+.env.*
+config/secrets.local.*
+config/secrets/
+*.log
