@@ -159,6 +159,7 @@ class Position:
     max_hold_days: Optional[int] = None
     sell_fills: List[Any] = field(default_factory=list)
     industry: str = "unknown"
+    entry_meta: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def r_unit(self) -> float:
@@ -186,6 +187,12 @@ class ClosedTrade:
     exit_reason: str
     fees: Decimal
     legs: List[Dict[str, Any]] = field(default_factory=list)
+    entry_reason: str = ""
+    entry_stop: Optional[float] = None
+    entry_atr: Optional[float] = None
+    entry_industry: str = ""
+    max_hold_days: Optional[int] = None
+    entry_meta: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

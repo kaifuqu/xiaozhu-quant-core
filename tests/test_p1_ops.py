@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, timedelta
 
+import pandas as pd
 import pytest
 
 from xq.config import DataConfig, PathsConfig, Settings
 from xq.ledger import JsonlLedger
 from xq.monitor import health as health_mod
 from xq.monitor import run_health_checks
+from xq.strategies.trend_breakout import TrendBreakoutStrategy
 from xq.validation.preregistration import ExperimentRegistry
 
 
@@ -86,3 +88,28 @@ def test_ledger_recovers_anchor_lag_after_crash(tmp_path):
     third = ledger.append("c", {"z": 3})
     assert third["seq"] == 3
     assert ledger.verify_chain()
+
+
+def test_trend_precompute_features_are_causal():
+    dates = pd.bdate_range("2022-01-04", periods=180).date
+    close = [10.0 + i * 0.02 for i in range(len(dates))]
+    base = pd.DataFrame({
+        "trade_date": dates,
+        "close": close,
+        "open": [x * 0.999 for x in close],
+        "high": [x * 1.01 for x in close],
+        "low": [x * 0.99 for x in close],
+        "volume": [1_000_000.0 + i * 1000 for i in range(len(dates))],
+    })
+    strategy = TrendBreakoutStrategy()
+    prepared = strategy.prepare_history({"600000.SH": base})["600000.SH"]
+    mutated = base.copy()
+    mutated.loc[150:, ["open", "high", "low", "close"]] *= 10.0
+    mutated.loc[150:, "volume"] *= 50.0
+    prepared_mutated = strategy.prepare_history({"600000.SH": mutated})["600000.SH"]
+    cols = ["tb_ma20", "tb_ma60", "tb_roc", "tb_prior_high", "tb_vol_ma20",
+            "tb_atr14", "tb_regime_ma", "tb_regime_ma_prev4"]
+    pd.testing.assert_frame_equal(prepared.loc[:149, cols].reset_index(drop=True),
+                                  prepared_mutated.loc[:149, cols].reset_index(drop=True))
+    assert pd.notna(prepared["tb_ma60"].iloc[100])
+    assert pd.notna(prepared["tb_atr14"].iloc[100])

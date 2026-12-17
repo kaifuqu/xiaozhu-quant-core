@@ -412,7 +412,7 @@ class PaperEngine:
                 pending.append(Order(f"p{order_seq}", sig.symbol, Side.BUY, dec.qty, d, next_date,
                                      sig.reason, sig.rule_version, stop_ref,
                                      {"kind": "entry", "atr": sig.atr, "max_hold_days": sig.max_hold_days,
-                                      "industry": sig.industry}))
+                                      "signal": sig, "signal_meta": dict(sig.meta), "industry": sig.industry}))
 
         n_trades += len(trades_out)
         last = equity_out[-1] if equity_out else None

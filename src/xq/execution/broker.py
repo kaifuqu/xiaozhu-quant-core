@@ -141,6 +141,7 @@ class SimBroker:
                 high_water=fill.price, entry_qty=fill.qty,
                 max_hold_days=order.meta.get("max_hold_days"),
                 industry=str(order.meta.get("industry", "unknown")),
+                entry_meta=dict(order.meta.get("signal_meta", {}) or {}),
                 legs=[{"date": str(fill.date), "side": "buy", "qty": fill.qty, "price": fill.price}],
             )
             self.positions[order.symbol] = pos

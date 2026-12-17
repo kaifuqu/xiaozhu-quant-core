@@ -51,6 +51,15 @@ def test_broker_buy_lot_and_t1_sell_block_then_release():
     assert f2 is not None and "600001.SH" not in b.positions
 
 
+def test_limit_price_uses_raw_pre_close_in_adjusted_space():
+    # 复权 pre_close=5.015，adj_scale=0.5 => 原始 pre_close=10.03
+    b = _bar(o=5.015, h=5.2, l=4.95, c=5.015, pre=5.015)
+    b = Bar(symbol=b.symbol, date=b.date, open=b.open, high=b.high, low=b.low, close=b.close,
+            pre_close=b.pre_close, volume=b.volume, adj_scale=0.5)
+    assert b.limit_up() == pytest.approx(5.515, abs=1e-6)
+    assert b.limit_down() == pytest.approx(4.515, abs=1e-6)
+
+
 def test_broker_limit_up_buy_rejected_and_limit_down_sell_blocked():
     cfg = ExecutionConfig(initial_cash=100_000.0, slippage_bps=0.0)
     b = SimBroker(cfg)

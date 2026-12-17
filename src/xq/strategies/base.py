@@ -68,6 +68,10 @@ class Strategy(ABC):
                          context: StrategyContext) -> List[Signal]:
         raise NotImplementedError
 
+    def prepare_history(self, frames_by_symbol: Mapping[str, pd.DataFrame]) -> Mapping[str, pd.DataFrame]:
+        """可选：一次性因果特征预计算；默认原样返回。实现必须只用当日及以前数据。"""
+        return frames_by_symbol
+
     @property
     def rule_version(self) -> str:
         return self.meta.rule_version

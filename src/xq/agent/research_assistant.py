@@ -115,14 +115,40 @@ def _classify_compliance(trade: Any) -> tuple[str, List[str]]:
 
 def build_review_card(trade: Any) -> ReviewCard:
     compliance, notes = _classify_compliance(trade)
+    entry_meta = dict(getattr(trade, "entry_meta", {}) or {})
+
+    def _num(v):
+        if v is None:
+            return None
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return None
+        return None if x != x else x
+
+    entry_price = float(trade.entry_price)
+    stop = _num(getattr(trade, "entry_stop", None))
+    risk_per_share = (entry_price - stop) if stop is not None else None
+    atr_value = _num(getattr(trade, "entry_atr", None))
+    regime = {k: entry_meta[k] for k in ("benchmark_close", "regime_ma", "regime_ok", "roc", "vol_ratio", "prior_high")
+              if k in entry_meta}
     return ReviewCard(
         trade_id=str(trade.trade_id), symbol=str(trade.symbol), rule_version=str(trade.rule_version),
         entry_date=str(trade.entry_date), exit_date=str(trade.exit_date),
-        entry_price=float(trade.entry_price), avg_exit_price=float(trade.avg_exit_price),
+        entry_price=entry_price, avg_exit_price=float(trade.avg_exit_price),
         pnl=str(trade.pnl), pnl_pct=float(trade.pnl_pct), r_multiple=float(trade.r_multiple),
         hold_days=int(trade.hold_days), exit_reason=str(trade.exit_reason), legs=list(trade.legs),
-        evidence={"pnl": str(trade.pnl), "fees": str(getattr(trade, "fees", "0")),
-                  "entry_date": str(trade.entry_date), "exit_reason": str(trade.exit_reason)},
+        evidence={
+            "pnl": str(trade.pnl), "fees": str(getattr(trade, "fees", "0")),
+            "entry_date": str(trade.entry_date), "exit_reason": str(trade.exit_reason),
+            "entry_reason": str(getattr(trade, "entry_reason", "") or ""),
+            "initial_stop": stop, "stop_distance": risk_per_share,
+            "stop_distance_pct": (risk_per_share / entry_price) if risk_per_share is not None and entry_price > 0 else None,
+            "atr": atr_value, "industry": str(getattr(trade, "entry_industry", "") or ""),
+            "max_hold_days": getattr(trade, "max_hold_days", None),
+            "actual_r": float(trade.r_multiple), "expected_r": entry_meta.get("expected_r"),
+            "market_regime": regime, "signal_meta": entry_meta,
+        },
         compliance=compliance, compliance_notes=notes,
     )
 

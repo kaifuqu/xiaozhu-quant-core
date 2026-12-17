@@ -42,6 +42,27 @@ class TrendBreakoutStrategy(Strategy):
             "regime_ma_days": 60,
         }
 
+    def prepare_history(self, frames_by_symbol: Mapping[str, pd.DataFrame]) -> Dict[str, pd.DataFrame]:
+        """一次性计算因果特征；所有 rolling 特征只使用当日及以前数据。"""
+        p = self.params
+        n_break = int(p["breakout_days"])
+        roc_days = int(p["roc_days"])
+        regime_ma = int(p["regime_ma_days"])
+        prepared: Dict[str, pd.DataFrame] = {}
+        for sym, frame in frames_by_symbol.items():
+            df = frame.copy()
+            close = df["close"]
+            df["tb_ma20"] = sma(close, 20)
+            df["tb_ma60"] = sma(close, 60)
+            df["tb_roc"] = roc(close, roc_days)
+            df["tb_prior_high"] = rolling_max_prior(df["high"], n_break)
+            df["tb_vol_ma20"] = vol_sma(df["volume"], 20)
+            df["tb_atr14"] = atr(df, 14)
+            df["tb_regime_ma"] = sma(close, regime_ma)
+            df["tb_regime_ma_prev4"] = df["tb_regime_ma"].shift(4)
+            prepared[str(sym)] = df
+        return prepared
+
     def generate_signals(self, as_of: date, history: Mapping[str, pd.DataFrame],
                          context: StrategyContext) -> List[Signal]:
         p = self.params
@@ -57,10 +78,16 @@ class TrendBreakoutStrategy(Strategy):
             return []
         bench = bench.sort_values("trade_date")
         b_close = bench["close"]
-        ma = sma(b_close, regime_ma)
-        if pd.isna(ma.iloc[-1]) or b_close.iloc[-1] < ma.iloc[-1]:
+        if {"tb_regime_ma", "tb_regime_ma_prev4"}.issubset(bench.columns):
+            ma_last = bench["tb_regime_ma"].iloc[-1]
+            ma_prev = bench["tb_regime_ma_prev4"].iloc[-1]
+        else:
+            ma = sma(b_close, regime_ma)
+            ma_last = ma.iloc[-1]
+            ma_prev = ma.iloc[-5]
+        if pd.isna(ma_last) or b_close.iloc[-1] < ma_last:
             return []
-        if ma.iloc[-1] < ma.iloc[-5]:
+        if pd.isna(ma_prev) or ma_last < ma_prev:
             return []
 
         # 2) 个股筛选
@@ -74,20 +101,30 @@ class TrendBreakoutStrategy(Strategy):
                 continue
             close = df["close"]
             vol = df["volume"]
-            if close.iloc[-1] <= sma(close, 20).iloc[-1] or sma(close, 20).iloc[-1] <= sma(close, 60).iloc[-1]:
+            if {"tb_ma20", "tb_ma60", "tb_roc", "tb_prior_high", "tb_vol_ma20", "tb_atr14"}.issubset(df.columns):
+                ma20 = df["tb_ma20"].iloc[-1]
+                ma60 = df["tb_ma60"].iloc[-1]
+                r = df["tb_roc"].iloc[-1]
+                prior_high = df["tb_prior_high"].iloc[-1]
+                avg_vol = df["tb_vol_ma20"].iloc[-1]
+                a = df["tb_atr14"].iloc[-1]
+            else:
+                ma20 = sma(close, 20).iloc[-1]
+                ma60 = sma(close, 60).iloc[-1]
+                r = roc(close, roc_days).iloc[-1]
+                prior_high = rolling_max_prior(df["high"], n_break).iloc[-1]
+                avg_vol = vol_sma(vol, 20).iloc[-1]
+                a = atr(df, 14).iloc[-1]
+            if close.iloc[-1] <= ma20 or ma20 <= ma60:
                 continue
-            r = roc(close, roc_days).iloc[-1]
             if pd.isna(r) or r < min_roc:
                 continue
-            prior_high = rolling_max_prior(df["high"], n_break).iloc[-1]
-            avg_vol = vol_sma(vol, 20).iloc[-1]
             if pd.isna(prior_high) or pd.isna(avg_vol) or avg_vol <= 0:
                 continue
             if close.iloc[-1] < prior_high:
                 continue
             if vol.iloc[-1] < vol_mult * avg_vol:
                 continue
-            a = atr(df, 14).iloc[-1]
             if pd.isna(a) or a <= 0:
                 continue
             score = float(r) + (float(close.iloc[-1] / prior_high) - 1.0) * 10.0
@@ -102,7 +139,8 @@ class TrendBreakoutStrategy(Strategy):
                 score=score,
                 industry=str(df["industry"].iloc[-1]) if "industry" in df.columns else "unknown",
                 meta={"roc": float(r), "atr": float(a), "vol_ratio": float(vol.iloc[-1] / avg_vol),
-                      "prior_high": float(prior_high)},
+                      "prior_high": float(prior_high), "benchmark_close": float(b_close.iloc[-1]),
+                      "regime_ma": float(ma_last), "regime_ok": True},
             ))
 
         # 信号按分数降序，由引擎负责仓位约束与名额控制

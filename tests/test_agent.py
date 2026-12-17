@@ -45,6 +45,28 @@ def test_review_card_validate_and_compliance():
     assert any("disclaimer" in e for e in errs)
 
 
+def test_review_card_includes_entry_evidence():
+    t = ClosedTrade(
+        "t-evidence", "600001.SH", "tb_v1.0", date(2024, 1, 2), date(2024, 1, 9),
+        10.0, 10.4, 100, Decimal("38.0"), 0.04, 2.0, 5, "tp1", Decimal("5.0"),
+        entry_reason="trend_breakout: close>MA20>MA60", entry_stop=9.0, entry_atr=0.4,
+        entry_industry="tech", max_hold_days=20,
+        entry_meta={"benchmark_close": 3800.0, "regime_ma": 3700.0, "regime_ok": True,
+                    "roc": 0.12, "vol_ratio": 1.8, "prior_high": 9.8},
+    )
+    card = build_review_card(t)
+    ev = card.evidence
+    assert ev["entry_reason"] == "trend_breakout: close>MA20>MA60"
+    assert ev["initial_stop"] == 9.0
+    assert ev["stop_distance"] == 1.0
+    assert ev["stop_distance_pct"] == 0.1
+    assert ev["atr"] == 0.4
+    assert ev["industry"] == "tech"
+    assert ev["market_regime"]["benchmark_close"] == 3800.0
+    assert ev["signal_meta"]["vol_ratio"] == 1.8
+    assert ev["actual_r"] == 2.0
+
+
 def test_attribute_trades_summary():
     rows = _trades_rows()
     attr = ResearchAssistant.attribute_trades(rows)

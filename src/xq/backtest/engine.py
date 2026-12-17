@@ -125,6 +125,7 @@ class BacktestEngine:
             gg = g.sort_values("trade_date").reset_index(drop=True).copy()
             gg["trade_date"] = pd.to_datetime(gg["trade_date"]).dt.date
             frames_by_symbol[str(sym)] = gg
+        frames_by_symbol = dict(self.strategy.prepare_history(frames_by_symbol))
 
         broker = SimBroker(s.execution)
         calendar = TradingCalendar()
@@ -335,7 +336,7 @@ class BacktestEngine:
                     created_date=d, execute_date=next_date, reason=sig.reason,
                     rule_version=sig.rule_version, stop_price=stop_ref,
                     meta={"kind": "entry", "atr": sig.atr, "max_hold_days": sig.max_hold_days,
-                          "signal": sig, "industry": sig.industry},
+                          "signal": sig, "signal_meta": dict(sig.meta), "industry": sig.industry},
                 ))
 
         equity_df = pd.DataFrame(equity_rows)

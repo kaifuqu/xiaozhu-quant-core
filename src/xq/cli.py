@@ -286,6 +286,7 @@ def cmd_validate(args) -> int:
     registry = ExperimentRegistry(settings.ledger_dir / "experiments.jsonl")
     ev = _gate_evidence(settings, strategy, result, df, registry, perturbation, args)
     gate = evaluate_gates(result.metrics, result.trades, settings.validation, **ev)
+    provider_name = getattr(args, "provider", None) or settings.data.provider
     paths = _write_report(settings, result, gate, args.stem or "validate",
                           provider_name=provider_name)
     # 账本

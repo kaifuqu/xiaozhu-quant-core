@@ -91,6 +91,12 @@ def close_trade_record(position_before_close: Position, fills: List[Fill], exit_
         exit_reason=exit_reason,
         fees=round_money(total_fees),
         legs=list(position_before_close.legs),
+        entry_reason=position_before_close.entry_reason,
+        entry_stop=float(position_before_close.initial_stop),
+        entry_atr=float(position_before_close.atr),
+        entry_industry=position_before_close.industry,
+        max_hold_days=position_before_close.max_hold_days,
+        entry_meta=dict(position_before_close.entry_meta),
     )
 
 
