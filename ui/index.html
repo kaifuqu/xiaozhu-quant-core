@@ -160,6 +160,7 @@
     </div>
     <div class="top-actions">
       <span class="conn"><span id="connDot" class="dot"></span><span id="connText">连接中</span></span>
+      <button class="btn" id="modeBtn">观察模式（只读）</button>
       <button class="btn" id="refreshBtn">重新载入</button>
     </div>
   </header>
@@ -289,13 +290,15 @@
 <div class="toast" id="toast"></div>
 
 <script>
-const state = { overview: null, jobId: null, timer: null, artifacts: [] };
+const state = { overview: null, jobId: null, timer: null, artifacts: [], operatorMode: false };
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n/1024).toFixed(1)} KB` : `${(n/1048576).toFixed(1)} MB`;
 const fmtTime = (s) => s ? new Date(s).toLocaleString('zh-CN', {hour12:false}) : '--';
 function toast(message) { const el=$('toast'); el.textContent=message; el.classList.add('show'); setTimeout(()=>el.classList.remove('show'), 2600); }
 const actionLabels = {test:'跑一遍自动测试', demo:'用假数据完整走一遍', backtest:'只做回测', validate:'回测并做完整审核', paper:'更新模拟账户', doctor:'检查系统是否正常', config_snapshot:'保存当前设置', config_list:'查看已保存的设置', config_table:'查看参数表', prereg_list:'查看已登记的实验', prereg_add:'登记实验', agent_brief:'生成研究简报', agent_prereg_audit:'检查实验有没有登记'};
+const readOnlyActions = new Set(['test', 'doctor', 'config_list', 'config_table', 'prereg_list', 'agent_prereg_audit']);
+const isWriteAction = (action) => !readOnlyActions.has(action);
 const sourceLabels = {synthetic:'假数据', tushare:'真实数据', csv:'本地文件'};
 const rootLabels = {reports:'结果文件', docs:'说明文档', ledger:'账本', paper:'模拟账户', agent:'研究简报'};
 const criteriaLabels = {min_trades:'最少交易笔数', min_independent_days:'最少独立交易日', min_sample_years:'最少样本年数', min_profit_factor:'最低盈亏比', yearly_min_trades:'每年最少交易笔数'};
@@ -388,9 +391,12 @@ function formParams() {
 }
 async function startJob(action, params) {
   if(state.jobId) return toast('已经有一个任务在跑，请等它结束，或先点“停止正在跑的任务”');
+  if(isWriteAction(action) && !state.operatorMode) {
+    return toast('当前是观察模式，只能看不能写；先点击顶部“观察模式（只读）”开启操作模式');
+  }
   $('log').textContent='启动中...\n';
   try {
-    const res=await api('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,params})});
+    const res=await api('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,params,operate:state.operatorMode})});
     state.jobId=res.job.job_id; $('consoleTitle').textContent=`${actionLabel(action)} · ${state.jobId}`;
     $('runBtn').disabled=true; $('cancelBtn').disabled=false; $('jobMeta').textContent=`已经开始：${actionLabel(action)} · 编号 ${state.jobId}`;
     tabTo('run'); pollJob();
@@ -433,6 +439,12 @@ document.addEventListener('click',(e)=>{
 });
 $('fileModal').onclick=(e)=>{ if(e.target.id==='fileModal') e.currentTarget.classList.remove('open'); };
 $('refreshBtn').onclick=loadOverview;
+$('modeBtn').onclick=()=>{
+  state.operatorMode=!state.operatorMode;
+  $('modeBtn').textContent=state.operatorMode?'操作模式（会写入文件）':'观察模式（只读）';
+  $('modeBtn').className=state.operatorMode?'btn primary':'btn';
+  toast(state.operatorMode?'已开启操作模式：可以运行会写报告/账本/模拟账户的任务':'已切回观察模式：只允许跑测试、体检和读取');
+};
 $('refreshReports').onclick=loadOverview;
 $('refreshPrereg').onclick=loadOverview;
 $('runDoctorTop').onclick=()=>startJob('doctor',{config:$('config').value.trim()});

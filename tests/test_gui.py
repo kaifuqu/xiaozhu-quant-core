@@ -6,7 +6,7 @@ import pytest
 
 from xq.config import PathsConfig, Settings
 from xq.cli import _report_data_declaration
-from xq.gui import _build_command, _resolve_artifact
+from xq.gui import _build_command, _is_write_action, _resolve_artifact
 
 
 def test_gui_command_builder_validate_flags():
@@ -44,6 +44,15 @@ def test_gui_artifact_guard(tmp_path):
 def test_gui_unknown_action_rejected():
     with pytest.raises(ValueError):
         _build_command("rm -rf", {})
+
+
+def test_gui_write_action_boundary():
+    assert not _is_write_action("test")
+    assert not _is_write_action("doctor")
+    assert not _is_write_action("prereg_list")
+    assert _is_write_action("paper")
+    assert _is_write_action("prereg_add")
+    assert _is_write_action("validate")
 
 
 def test_report_declaration_uses_provider():

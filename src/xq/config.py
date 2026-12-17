@@ -103,6 +103,8 @@ class ValidationConfig:
     yearly_min_expectancy: float = 0.0
     clustered_bootstrap: bool = True
     min_oos_trades: int = 100
+    min_oos_positive_fold_ratio: float = 0.60
+    require_oos_benchmark_excess: bool = True
     min_profit_factor: float = 1.30
     pessimistic_extra_cost_pct: float = 0.003
     bootstrap_iters: int = 2000

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Tuple
@@ -141,15 +142,42 @@ def run_walkforward_validation(settings: Settings, bars: pd.DataFrame, strategy_
             res = runner(settings, sub, strat)
             oos = [tr for tr in res.trades
                    if f.test_start <= tr.entry_date and tr.exit_date <= f.test_end]
+            fold_dd = 0.0
+            fold_excess = 0.0
+            if not res.equity.empty:
+                eq_dates = pd.to_datetime(res.equity["trade_date"]).dt.date
+                eq = res.equity[(eq_dates >= f.test_start) & (eq_dates <= f.test_end)].copy()
+                if len(eq) >= 2:
+                    values = pd.to_numeric(eq["equity"], errors="coerce").dropna().astype(float)
+                    if len(values) >= 2:
+                        peak = np.maximum.accumulate(values.to_numpy())
+                        fold_dd = float(np.nanmin(values.to_numpy() / peak - 1.0))
+                        strategy_ret = float(values.iloc[-1] / values.iloc[0] - 1.0)
+                        bench_ret = 0.0
+                        if "benchmark_close" in eq.columns:
+                            bench = pd.to_numeric(eq["benchmark_close"], errors="coerce").dropna()
+                            if len(bench) >= 2:
+                                bench_ret = float(bench.iloc[-1] / bench.iloc[0] - 1.0)
+                        fold_excess = strategy_ret - bench_ret
         except Exception as exc:
             fold_reports.append({"fold": f.fold, "ok": False, "error": f"{type(exc).__name__}: {exc}"})
             continue
         all_oos.extend(oos)
         exp = (sum(tr.pnl_pct for tr in oos) / len(oos)) if oos else 0.0
         fold_reports.append({"fold": f.fold, "ok": True, "test_start": str(f.test_start),
-                             "test_end": str(f.test_end), "n": len(oos), "expectancy_pct": exp})
+                             "test_end": str(f.test_end), "n": len(oos), "expectancy_pct": exp,
+                             "max_drawdown": fold_dd, "benchmark_excess": fold_excess})
     n_oos = len(all_oos)
     cfg = settings.validation
+    valid_folds = sum(1 for fr in fold_reports if fr.get("ok"))
+    positive_folds = sum(1 for fr in fold_reports if fr.get("ok") and fr.get("n", 0) > 0
+                         and fr.get("expectancy_pct", 0) > 0)
+    positive_fold_ratio = positive_folds / valid_folds if valid_folds else 0.0
+    worst_drawdown = min((float(fr.get("max_drawdown", 0.0)) for fr in fold_reports
+                          if fr.get("ok")), default=0.0)
+    valid_excess = [float(fr.get("benchmark_excess", 0.0)) for fr in fold_reports
+                    if fr.get("ok") and "benchmark_excess" in fr]
+    benchmark_excess = sum(valid_excess) / len(valid_excess) if valid_excess else 0.0
     if n_oos:
         pnls = [float(tr.pnl) for tr in all_oos]
         pcts = [float(tr.pnl_pct) for tr in all_oos]
@@ -157,17 +185,29 @@ def run_walkforward_validation(settings: Settings, bars: pd.DataFrame, strategy_
         gp = sum(x for x in pnls if x > 0)
         gl = abs(sum(x for x in pnls if x < 0))
         pf = gp / gl if gl > 0 else float("inf")
-        positive_folds = sum(1 for fr in fold_reports if fr.get("ok") and fr.get("n", 0) > 0
-                             and fr.get("expectancy_pct", 0) > 0)
         min_trades = max(int(getattr(cfg, "min_oos_trades", 100)), 100)
-        passed = (n_oos >= min_trades and exp - cfg.pessimistic_extra_cost_pct > 0
-                  and gl > 0 and pf >= cfg.min_profit_factor and positive_folds >= max(1, len(fold_reports) // 2))
-        detail = (f"OOS {n_oos} 笔, 期望 {exp:.4%}, PF {pf:.3f}, 正期望折 {positive_folds}/{len(fold_reports)}, "
-                  f"门槛 min_trades={min_trades}")
+        min_positive = max(1, math.ceil(valid_folds * float(cfg.min_oos_positive_fold_ratio)))
+        require_excess = bool(cfg.require_oos_benchmark_excess)
+        passed = (
+            n_oos >= min_trades
+            and exp - cfg.pessimistic_extra_cost_pct > 0
+            and gl > 0
+            and pf >= cfg.min_profit_factor
+            and positive_folds >= min_positive
+            and worst_drawdown >= -cfg.max_drawdown
+            and (benchmark_excess > 0 or not require_excess)
+        )
+        detail = (f"OOS {n_oos} 笔, 期望 {exp:.4%}, PF {pf:.3f}, "
+                  f"正期望折 {positive_folds}/{valid_folds} ({positive_fold_ratio:.0%}), "
+                  f"最差折回撤 {worst_drawdown:.2%}, 折均超额 {benchmark_excess:.2%}, "
+                  f"门槛 min_trades={min_trades}, min_positive_folds={min_positive}")
     else:
         pf = 0.0
         exp = 0.0
         passed = False
         detail = "样本外无交易"
     return {"passed": bool(passed), "oos_trades": n_oos, "expectancy_pct": exp,
-            "profit_factor": pf, "detail": detail, "folds": fold_reports}
+            "profit_factor": pf, "detail": detail, "folds": fold_reports,
+            "positive_folds": positive_folds, "valid_folds": valid_folds,
+            "positive_fold_ratio": positive_fold_ratio, "max_drawdown": worst_drawdown,
+            "benchmark_excess": benchmark_excess}

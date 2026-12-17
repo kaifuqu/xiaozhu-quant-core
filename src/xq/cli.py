@@ -93,6 +93,7 @@ def _load_bars(settings: Settings, provider_override: Optional[str] = None,
         meta.get("start") == start.isoformat()
         and meta.get("end") == end.isoformat()
         and meta.get("adj_policy") == settings.data.adj_policy
+        and meta.get("price_basis_version") == 2
         and needed.issubset(set(meta.get("symbols", [])))
         and expected_sessions.issubset(set(store.list_partitions()))
     )
@@ -111,6 +112,7 @@ def _load_bars(settings: Settings, provider_override: Optional[str] = None,
         "end": end.isoformat(),
         "symbols": sorted(df["symbol"].astype(str).unique()),
         "adj_policy": settings.data.adj_policy,
+        "price_basis_version": 2,
         "sessions": len(expected_sessions),
         "rows": int(len(df)),
         "fetched_at": datetime.now().isoformat(timespec="seconds"),
@@ -249,14 +251,20 @@ def _gate_evidence(settings, strategy, result, df, registry, perturbation, args)
     preregistered, prereg_detail = registry.validate_for_backtest(
         strategy.rule_version, settings.config_hash(), settings.data.start_date, settings.data.end_date,
         criteria, run_at=getattr(args, "_run_started_at", None))
-    n_trials = registry.count() if registry.count() > 0 else None
+    n_trials = registry.count_family(result.strategy_name, result.rule_version, settings.config_hash(),
+                                     settings.data.start_date, settings.data.end_date) or None
     oos_report = None
     if getattr(args, "with_walkforward", False):
         oos_report = run_walkforward_validation(settings, df, type(strategy), run_backtest)
     provider_name = getattr(args, "provider", None) or settings.data.provider
+    provenance = {
+        "st_source": "current_name" if provider_name == "tushare" else "not_applicable",
+        "industry_source": "current_classification" if provider_name == "tushare" else "not_applicable",
+        "price_source": "qfq_adjusted" if settings.data.adj_policy in {"qfq", "hfq"} else "unadjusted",
+    }
     data_contract = evaluate_data_contract(df, provider_name, settings.data.benchmark,
                                            adj_policy=settings.data.adj_policy,
-                                           data_hash=result.config_hash)
+                                           data_hash=result.config_hash, provenance=provenance)
     return dict(perturbation=perturbation, preregistered=preregistered,
                 preregistered_detail=prereg_detail, n_trials=n_trials,
                 oos_report=oos_report, expected=expected, actual=actual,

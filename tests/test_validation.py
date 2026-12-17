@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from xq.config import generate_parameter_table, load_settings, rollback_config, snapshot_config
@@ -15,6 +16,7 @@ from xq.errors import ConfigError, GateRejected
 from xq.validation.gates import assert_live_allowed, evaluate_gates
 from xq.validation.preregistration import ExperimentRegistry
 from xq.validation.stats import bootstrap_ci_mean, deflated_pass_threshold, purged_kfold_splits, wilson_interval
+from xq.validation.walkforward import run_walkforward_validation
 
 
 def _trade(i: int, pnl_pct: float) -> ClosedTrade:
@@ -140,6 +142,46 @@ def test_gate_accepts_calendar_year_boundary_sample():
     m["end"] = "2025-12-31"
     report = evaluate_gates(m, trades, cfg, **ev)
     assert "min_sample_years" not in report.failing, [c for c in report.checks if c.name == "min_sample_years"]
+
+
+def test_prereg_count_family_separates_data_families(tmp_path):
+    reg = ExperimentRegistry(tmp_path / "experiments.jsonl")
+    common = dict(strategy_name="trend_breakout", rule_version="tb_v1.0", config_hash="h")
+    reg.register("同一族 A", **common, params={}, sample_start="2021-01-04", sample_end="2025-12-31",
+                 criteria={"min_trades": 100})
+    reg.register("同一族 B", **common, params={"breakout_days": 25}, sample_start="2021-01-04",
+                 sample_end="2025-12-31", criteria={"min_trades": 100})
+    reg.register("不同区间", **common, params={}, sample_start="2022-01-04", sample_end="2025-12-31",
+                 criteria={"min_trades": 100})
+    assert reg.count() == 3
+    assert reg.count_family("trend_breakout", "tb_v1.0", "h", "2021-01-04", "2025-12-31") == 2
+
+
+def test_walkforward_reports_drawdown_excess_and_positive_fold_ratio():
+    dates = list(pd.bdate_range("2021-01-04", periods=300).date)
+    bars = pd.DataFrame({"trade_date": dates, "symbol": "600000.SH"})
+
+    def runner(_settings, sub, _strategy):
+        rows = sub[["trade_date"]].drop_duplicates().sort_values("trade_date").reset_index(drop=True)
+        equity = [{"trade_date": d, "equity": 1.0 + 0.01 * i,
+                   "benchmark_close": 1000.0 + 0.001 * i} for i, d in enumerate(rows["trade_date"])]
+        trades = []
+        for i, d in enumerate(rows["trade_date"]):
+            pnl_pct = 0.02 if i % 4 else -0.005
+            trades.append(ClosedTrade(
+                trade_id=f"wf{i}", symbol="600000.SH", rule_version="v1",
+                entry_date=d, exit_date=d, entry_price=10.0, avg_exit_price=10.0 * (1 + pnl_pct),
+                qty=100, pnl=Decimal(str(1000.0 * pnl_pct)), pnl_pct=pnl_pct, r_multiple=1.0,
+                hold_days=1, exit_reason="tp1", fees=Decimal("5"),
+            ))
+        return SimpleNamespace(trades=trades, equity=pd.DataFrame(equity))
+
+    settings = load_settings()
+    report = run_walkforward_validation(settings, bars, lambda _p: None, runner)
+    assert report["passed"] is True, report["detail"]
+    assert report["positive_folds"] >= 3
+    assert report["benchmark_excess"] > 0
+    assert report["max_drawdown"] <= 0
 
 
 def test_bootstrap_deterministic_and_ci_positive():

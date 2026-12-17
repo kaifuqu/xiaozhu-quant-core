@@ -33,6 +33,7 @@ class Bar:
     suspended: bool = False
     listing_days: int = 9999
     industry: str = "unknown"
+    adj_scale: float = 1.0
 
     def limit_pct(self) -> float:
         """按板块与 ST 状态给出涨跌停幅度。"""
@@ -50,11 +51,18 @@ class Bar:
             return 0.30
         return 0.10
 
+    def _raw_limit_price(self, direction: float) -> float:
+        """先按不复权价计算交易所涨跌停，再换算回复权价格。"""
+        scale = self.adj_scale if self.adj_scale and self.adj_scale > 0 else 1.0
+        raw_pre_close = self.pre_close / scale
+        raw_limit = round(raw_pre_close * (1.0 + direction * self.limit_pct()), 2)
+        return round(raw_limit * scale, 4)
+
     def limit_up(self) -> float:
-        return round(self.pre_close * (1.0 + self.limit_pct()), 2)
+        return self._raw_limit_price(1.0)
 
     def limit_down(self) -> float:
-        return round(self.pre_close * (1.0 - self.limit_pct()), 2)
+        return self._raw_limit_price(-1.0)
 
 
 @dataclass(frozen=True)

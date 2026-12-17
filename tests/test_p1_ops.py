@@ -74,3 +74,15 @@ def test_ledger_detects_tail_truncation(tmp_path):
     assert not ledger.verify_chain()
     with pytest.raises(ValueError):
         ledger.append("c", {"z": 3})
+
+
+def test_ledger_recovers_anchor_lag_after_crash(tmp_path):
+    ledger = JsonlLedger(tmp_path / "audit.jsonl")
+    first = ledger.append("a", {"x": 1})
+    ledger.append("b", {"y": 2})
+    # 模拟：记录已落盘，但进程在推进 .head 前崩溃
+    ledger.head_path.write_text(json.dumps({"seq": first["seq"], "digest": first["digest"]}),
+                                encoding="utf-8")
+    third = ledger.append("c", {"z": 3})
+    assert third["seq"] == 3
+    assert ledger.verify_chain()

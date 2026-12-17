@@ -260,6 +260,13 @@ def _build_command(action: str, params: Dict[str, Any]) -> List[str]:
     return cmd
 
 
+def _is_write_action(action: str) -> bool:
+    """观察模式默认只允许读动作；所有会生成报告/账本/模拟账户的动作都需要显式操作模式。"""
+    return str(action or "") not in {
+        "test", "doctor", "config_list", "config_table", "prereg_list", "agent_prereg_audit",
+    }
+
+
 class Job:
     def __init__(self, action: str, command: List[str]):
         self.job_id = uuid.uuid4().hex[:10]
@@ -457,6 +464,9 @@ class ApiHandler(BaseHTTPRequestHandler):
                 params = data.get("params") or {}
                 if not isinstance(params, dict):
                     raise ValueError("params 必须是对象")
+                if _is_write_action(action) and not bool(data.get("operate")):
+                    self._error(403, "当前是观察模式；开启操作模式后才能执行会写入报告/账本/模拟账户的动作")
+                    return
                 self._json(200, {"ok": True, "job": JOBS.start(action, params)})
                 return
             if parsed.path.startswith("/api/jobs/") and parsed.path.endswith("/cancel"):

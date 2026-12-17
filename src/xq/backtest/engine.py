@@ -91,6 +91,7 @@ def _bar_from_row(row) -> Bar:
         suspended=bool(_row_get(row, "suspended", False)) if not _is_na(_row_get(row, "suspended", False)) else False,
         listing_days=int(_row_get(row, "listing_days", 9999) or 9999),
         industry=str(_row_get(row, "industry", "unknown") or "unknown"),
+        adj_scale=f("adj_scale", 1.0),
     )
 
 

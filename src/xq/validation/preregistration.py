@@ -107,3 +107,15 @@ class ExperimentRegistry:
 
     def count(self) -> int:
         return len(self.load())
+
+    def count_family(self, strategy_name: str, rule_version: str, config_hash: str,
+                     sample_start: str, sample_end: str) -> int:
+        """同一策略/配置/样本区间的实验族尝试次数（用于 multiple_testing 折扣）。"""
+        n = 0
+        for r in self.load():
+            if (r.strategy_name == strategy_name and r.rule_version == rule_version
+                    and r.config_hash == config_hash
+                    and str(r.sample_start) == str(sample_start)
+                    and str(r.sample_end) == str(sample_end)):
+                n += 1
+        return n

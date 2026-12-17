@@ -1,9 +1,9 @@
 # xq runtime / local artifacts
-data/
-reports/
-ledger/
-docs/*.pdf
-docs/*.html
+/data/
+/reports/
+/ledger/
+/docs/*.pdf
+/docs/*.html
 .pytest_cache/
 __pycache__/
 *.pyc
