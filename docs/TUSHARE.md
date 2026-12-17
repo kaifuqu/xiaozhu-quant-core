@@ -52,6 +52,8 @@ py -3.11 -m xq validate --provider tushare --symbols 000001.SZ,600000.SH --start
 - 停牌日不出现在 Tushare `daily` 中；本适配器不会伪造停牌日 OHLC，引擎按“无当日 bar + 最近收盘估值”处理。若需要完整停牌行，需要再接 `suspend_d`。
 - 单票单次最多 6000 行；当前未做 offset 分页，适用约 23 年以内日线。更长区间需要分页。
 - `qfq/hfq` 只调整 OHLC 与 `pre_close`；成交额/成交量保持原始口径。
+- qfq 空间里的涨跌停价按 0.01 元舍入，和交易所基于不复权价的涨跌停价可能相差 0.01 量级；边界日成交判定需要留意。
+- Akshare 在 `adj_factor` 缺失时不会通过 `data_contract`，放行路径应优先使用 Tushare 或字段完整的 CSV。
 - 财务 PIT、指数成分历史、行业分类版本尚未接入；这些仍是接真实判卷前的 P2 项。
 
 ## 5. 验证记录

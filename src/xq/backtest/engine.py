@@ -135,33 +135,29 @@ class BacktestEngine:
 
         pending: List[Order] = []
         trades: List[ClosedTrade] = []
-        closed_trades_for_risk: List[ClosedTrade] = []
         signals_log: List[Signal] = []
         orders_log: List[Dict] = []
         fills_log: List[Fill] = []
         equity_rows: List[Dict] = []
         history_end_idx: Dict[str, int] = {sym: -1 for sym in frames_by_symbol}
-        bench_close: Dict[date, float] = {d: day_bars[d][self.benchmark_symbol].close
-                                           for d in all_dates if self.benchmark_symbol in day_bars[d]}
-        bench_start = next((bench_close[d] for d in all_dates if d in bench_close), None)
 
         order_seq = 0
 
         for di, d in enumerate(all_dates):
             today = day_bars[d]
-            for _sym, _bar in today.items():
-                last_close[_sym] = _bar.close
             # 0) 更新每只股票的历史游标（截至今日）
             for sym, df in frames_by_symbol.items():
                 if sym in today:
                     idx = history_end_idx[sym] + 1
                     # 假定同一 symbol 每日一行，索引与日期对齐
                     history_end_idx[sym] = idx
-            # 1) 新交易日：释放 T+1 可卖数量，日初权益交给风控
+            # 1) 新交易日：释放 T+1 可卖数量，日初权益用昨日收盘快照
             broker.start_of_day()
             closes_for_equity = {sym: last_close.get(sym, p.entry_price) for sym, p in broker.positions.items()}
             prev_equity = broker.equity(closes_for_equity)
             risk.on_new_day(d, prev_equity)
+            # 开盘撮合前才切换到今日收盘，供当日收盘估值使用
+            last_close.update({sym: bar.close for sym, bar in today.items()})
 
             # 2) 开盘撮合上一日挂单
             new_today: List[str] = []
@@ -308,6 +304,7 @@ class BacktestEngine:
             next_date = all_dates[di + 1]
             reserved_mv: Dict[str, Decimal] = {}
             reserved_cash = Decimal("0.00")
+            reserved_industries: Counter[str] = Counter()
             for sig in accepted:
                 signals_log.append(sig)
                 # 风控初筛用假设成交价（次日开盘不可知，用当日收盘近似）
@@ -316,11 +313,12 @@ class BacktestEngine:
                 mv = {sym: Decimal(str(today[sym].close)) * p.qty for sym, p in broker.positions.items() if sym in today}
                 mv.update(reserved_mv)
                 avail_cash = max(broker.cash - reserved_cash, Decimal("0.00"))
-                industries = dict(Counter(p.industry for p in broker.positions.values()))
+                industries = Counter(p.industry for p in broker.positions.values())
+                industries.update(reserved_industries)
                 decision = risk.size_position(equity, avail_cash, est_price, stop_ref,
                                               s.execution.board_lot, mv,
                                               industry=sig.industry,
-                                              existing_industries=industries)
+                                              existing_industries=dict(industries))
                 if not decision.allowed or decision.qty <= 0:
                     orders_log.append({"date": str(d), "symbol": sig.symbol, "side": "buy", "qty": 0,
                                        "status": "risk_rejected", "reason": decision.reason})
@@ -329,6 +327,8 @@ class BacktestEngine:
                 est_value = Decimal(str(est_price)) * decision.qty
                 reserved_mv[f"pending_{order_seq}"] = est_value
                 reserved_cash += est_value * Decimal("1.001")
+                if sig.industry:
+                    reserved_industries[sig.industry] += 1
                 pending.append(Order(
                     order_id=f"o{order_seq}", symbol=sig.symbol, side=Side.BUY, qty=decision.qty,
                     created_date=d, execute_date=next_date, reason=sig.reason,

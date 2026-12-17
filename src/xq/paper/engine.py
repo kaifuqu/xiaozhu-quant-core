@@ -385,6 +385,7 @@ class PaperEngine:
                     break
             reserved_mv: Dict[str, Decimal] = {}
             reserved_cash = Decimal("0.00")
+            reserved_industries: Counter[str] = Counter()
             n_signals += len(accepted)
             for sig in accepted:
                 est_price = sig.close
@@ -393,17 +394,20 @@ class PaperEngine:
                       for sym, p in broker.positions.items()}
                 mv.update(reserved_mv)
                 avail = max(broker.cash - reserved_cash, Decimal("0.00"))
-                industries = dict(Counter(p.industry for p in broker.positions.values()))
+                industries = Counter(p.industry for p in broker.positions.values())
+                industries.update(reserved_industries)
                 dec = risk.size_position(equity, avail, est_price, stop_ref,
                                          s.execution.board_lot, mv,
                                          industry=sig.industry,
-                                         existing_industries=industries)
+                                         existing_industries=dict(industries))
                 if not dec.allowed or dec.qty <= 0:
                     continue
                 order_seq += 1
                 val = Decimal(str(est_price)) * dec.qty
                 reserved_mv[f"p{order_seq}"] = val
                 reserved_cash += val * Decimal("1.001")
+                if sig.industry:
+                    reserved_industries[sig.industry] += 1
                 next_date = calendar.next_trading_day(d)
                 pending.append(Order(f"p{order_seq}", sig.symbol, Side.BUY, dec.qty, d, next_date,
                                      sig.reason, sig.rule_version, stop_ref,

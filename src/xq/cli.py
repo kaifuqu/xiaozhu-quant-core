@@ -145,11 +145,20 @@ def cmd_backtest(args) -> int:
     _out(f"收益: 总 {m.total_return:.2%} | CAGR {m.cagr:.2%} | 回撤 {m.max_drawdown:.2%} | 基准 {m.benchmark_total_return}")
     _out(f"超额: {m.excess_return if m.excess_return is None else format(m.excess_return, '.2%')}")
     if args.report:
-        _write_report(settings, result, None, args.report)
+        _write_report(settings, result, None, args.report,
+                      provider_name=getattr(args, "provider", None) or settings.data.provider)
     return 0
 
 
-def _write_report(settings: Settings, result, gate_report, stem: str) -> Dict[str, Path]:
+def _report_data_declaration(provider_name: str) -> str:
+    if provider_name == "synthetic":
+        return "1. 合成数据只用于演示整个验证闭环，不代表真实市场，结果的数值没有预测意义。"
+    return (f"1. 数据来源：{provider_name}；本报告基于真实/本地数据回测，仍需注意数据质量、"
+            "样本选择偏差和复权口径，结果不代表未来收益。")
+
+
+def _write_report(settings: Settings, result, gate_report, stem: str,
+                  provider_name: str = "synthetic") -> Dict[str, Path]:
     settings.reports_dir.mkdir(parents=True, exist_ok=True)
     m = result.metrics
     metrics_path = settings.reports_dir / f"{stem}_metrics.json"
@@ -170,6 +179,7 @@ def _write_report(settings: Settings, result, gate_report, stem: str) -> Dict[st
     if gate_report is not None:
         (settings.reports_dir / f"{stem}_gate_report.md").write_text(gate_report.to_markdown(), encoding="utf-8")
         (settings.reports_dir / f"{stem}_gate_report.json").write_text(gate_report.to_json(), encoding="utf-8")
+    data_declaration = _report_data_declaration(provider_name)
     md = [
         f"# 回测报告 · {result.strategy_name} {result.rule_version}",
         "",
@@ -202,7 +212,7 @@ def _write_report(settings: Settings, result, gate_report, stem: str) -> Dict[st
         "",
         "## 声明",
         "",
-        "1. 合成数据只用于演示整个验证闭环，不代表真实市场，结果的数值没有预测意义。",
+        data_declaration,
         "2. 门禁未全部通过时，系统拒绝放行（assert_live_allowed 会抛异常）。",
     ]
     if gate_report is not None:
@@ -268,7 +278,8 @@ def cmd_validate(args) -> int:
     registry = ExperimentRegistry(settings.ledger_dir / "experiments.jsonl")
     ev = _gate_evidence(settings, strategy, result, df, registry, perturbation, args)
     gate = evaluate_gates(result.metrics, result.trades, settings.validation, **ev)
-    paths = _write_report(settings, result, gate, args.stem or "validate")
+    paths = _write_report(settings, result, gate, args.stem or "validate",
+                          provider_name=provider_name)
     # 账本
     ledger = JsonlLedger(settings.ledger_dir / "backtest_ledger.jsonl")
     ledger.append("gate_report", gate.to_dict())
@@ -300,7 +311,7 @@ def cmd_demo(args) -> int:
     registry = ExperimentRegistry(settings.ledger_dir / "experiments.jsonl")
     ev = _gate_evidence(settings, strategy, result, df, registry, perturbation, args)
     gate = evaluate_gates(m, result.trades, settings.validation, **ev)
-    paths = _write_report(settings, result, gate, "demo")
+    paths = _write_report(settings, result, gate, "demo", provider_name="synthetic")
     # 账本与审计
     ledger = JsonlLedger(settings.ledger_dir / "demo_ledger.jsonl")
     ledger.append("config", settings.to_dict())

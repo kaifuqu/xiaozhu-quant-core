@@ -54,3 +54,5 @@ def test_paper_incremental_and_idempotent(tmp_path):
     state = json.loads((s.data_dir / "paper" / "paper_state.json").read_text(encoding="utf-8"))
     for key in ("positions", "pending_orders", "risk", "last_date", "cash"):
         assert key in state
+    assert state["metrics"], "paper 状态必须包含滚动指标"
+    assert "n_trades" in state["metrics"]

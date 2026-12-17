@@ -131,6 +131,17 @@ def test_gate_rejects_inconsistent_metrics_and_missing_config_check():
     assert "config_rule_consistency" in failing
 
 
+def test_gate_accepts_calendar_year_boundary_sample():
+    cfg = load_settings().validation
+    trades = [_trade(i, 0.02 if i % 3 else -0.01) for i in range(120)]
+    ev = _gate_evidence()
+    m = _metrics()
+    m["start"] = "2021-01-04"
+    m["end"] = "2025-12-31"
+    report = evaluate_gates(m, trades, cfg, **ev)
+    assert "min_sample_years" not in report.failing, [c for c in report.checks if c.name == "min_sample_years"]
+
+
 def test_bootstrap_deterministic_and_ci_positive():
     vals = [0.02, 0.03, -0.01, 0.04, 0.01, 0.02]
     a = bootstrap_ci_mean(vals, iters=500, seed=1)

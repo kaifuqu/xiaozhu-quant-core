@@ -416,7 +416,7 @@ function runQuick(kind) {
   if(kind==='demo') return startJob('demo',base);
   if(kind==='doctor') return startJob('doctor',{config:base.config});
   if(kind==='tushare') return startJob('validate',{...base,provider:'tushare',symbols:'000001.SZ,600000.SH',stem:'tushare_check'});
-  if(kind==='judge') return startJob('validate',{...base,provider:'tushare',symbols:state.overview?.symbols||base.symbols,start:'2021-01-04',end:'2025-12-31',with_perturbation:true,with_walkforward:true,live_approved:true,stem:'tushare_judge'});
+  if(kind==='judge') return startJob('validate',{...base,provider:'tushare',symbols:state.overview?.symbols||base.symbols,start:'2021-01-04',end:'2025-12-31',with_perturbation:true,with_walkforward:true,stem:'tushare_judge'});
   if(kind==='paper') return startJob('paper',{...base,enable:true});
 }
 async function showFile(path) {

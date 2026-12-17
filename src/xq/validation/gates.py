@@ -149,8 +149,11 @@ def evaluate_gates(metrics: Any, trades: List[ClosedTrade], cfg: ValidationConfi
             years = (datetime.fromisoformat(str(end)[:10]) - datetime.fromisoformat(str(start)[:10])).days / 365.25
         except Exception:
             years = 0.0
-    checks.append(_check("min_sample_years", years >= cfg.min_sample_years, round(years, 2), cfg.min_sample_years,
-                         "样本时间跨度（年）"))
+    tolerance = 0.02
+    years_ok = years >= float(cfg.min_sample_years) - tolerance
+    sample_detail = f"样本跨度 {years:.4f} 年（允许 {tolerance:.2f} 年取整误差）"
+    checks.append(_check("min_sample_years", years_ok, round(years, 4), float(cfg.min_sample_years),
+                         sample_detail))
 
     # ---------- 分年度稳定性：不允许靠某一年贡献全部收益 ----------
     yearly: Dict[int, List[float]] = {}

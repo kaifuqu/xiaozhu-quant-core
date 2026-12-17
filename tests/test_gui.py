@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from xq.config import PathsConfig, Settings
+from xq.cli import _report_data_declaration
 from xq.gui import _build_command, _resolve_artifact
 
 
@@ -43,3 +44,9 @@ def test_gui_artifact_guard(tmp_path):
 def test_gui_unknown_action_rejected():
     with pytest.raises(ValueError):
         _build_command("rm -rf", {})
+
+
+def test_report_declaration_uses_provider():
+    assert "合成数据" in _report_data_declaration("synthetic")
+    assert "真实/本地数据" in _report_data_declaration("tushare")
+    assert "合成数据" not in _report_data_declaration("tushare")
