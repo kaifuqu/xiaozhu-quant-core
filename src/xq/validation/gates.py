@@ -131,10 +131,21 @@ def evaluate_gates(metrics: Any, trades: List[ClosedTrade], cfg: ValidationConfi
 
     # ---------- 数据契约（来源 / 复权 / 字段完备性 / 基准） ----------
     contract_ok = bool(data_contract and data_contract.get("passed") is True)
-    contract_detail = "缺少 data_contract 证据" if not data_contract else str(data_contract.get("issues", [])[:5])
+    if not data_contract:
+        contract_detail = "缺少 data_contract 证据"
+    else:
+        issues = [str(x) for x in data_contract.get("issues", [])[:5]]
+        warnings = [str(x) for x in data_contract.get("warnings", [])[:5]]
+        parts: list[str] = []
+        if issues:
+            parts.append("issues: " + "; ".join(issues))
+        if warnings:
+            parts.append("warnings: " + "; ".join(warnings))
+        contract_detail = "; ".join(parts)
     checks.append(_check("data_contract", contract_ok,
                          "passed" if contract_ok else contract_detail, "provider+adj+字段+基准",
-                         "合成数据或关键字段缺失时不允许放行"))
+                         "合成数据或关键字段缺失时不允许放行"
+                         + (f"；{contract_detail}" if contract_ok and contract_detail else "")))
 
     # ---------- 样本与收益 ----------
     checks.append(_check("min_trades", n_trades >= cfg.min_trades, n_trades, cfg.min_trades,

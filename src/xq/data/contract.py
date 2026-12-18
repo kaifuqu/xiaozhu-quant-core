@@ -38,6 +38,9 @@ def evaluate_data_contract(df: pd.DataFrame, provider: str, benchmark: str,
             warnings.append(f"ST 状态来源为 {st_source}，不是历史逐日 PIT；股票池与涨跌停判定存在前视风险")
         if industry_source != "historical_pit":
             warnings.append(f"行业分类来源为 {industry_source}，不是历史时点 PIT；行业集中度存在前视风险")
+        universe_source = str(provenance.get("universe_source", "fixed_symbols"))
+        if universe_source == "fixed_symbols":
+            warnings.append("股票池来源为固定标的列表，不是历史时点指数成分；存在选择偏差")
 
     coverage_base = df
     if "symbol" in df.columns:

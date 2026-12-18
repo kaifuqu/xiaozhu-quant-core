@@ -21,7 +21,7 @@ from xq.config import (Settings, generate_parameter_table, list_snapshots, load_
 from xq.data.contract import evaluate_data_contract
 from xq.data.provider import CSVProvider, DataProvider, SyntheticProvider
 from xq.data.store import ParquetStore
-from xq.data.universe import filter_universe
+from xq.data.universe import attach_index_membership, filter_universe
 from xq.data.validate import validate_bars
 from xq.errors import ConfigError, DataError
 from xq.ledger import JsonlLedger
@@ -63,13 +63,17 @@ def _choose_provider(settings: Settings, provider_override: Optional[str] = None
 
 
 def _load_bars(settings: Settings, provider_override: Optional[str] = None,
-               csv_dir: Optional[str] = None, symbols: Optional[str] = None) -> pd.DataFrame:
+               csv_dir: Optional[str] = None, symbols: Optional[str] = None,
+               pit_index: Optional[str] = None) -> pd.DataFrame:
     provider = _choose_provider(settings, provider_override, csv_dir)
     start = date.fromisoformat(settings.data.start_date)
     end = date.fromisoformat(settings.data.end_date)
     syms = [s.strip().upper() for s in symbols.split(",") if s.strip()] if symbols else None
-    if provider.name == "tushare" and not syms:
-        raise ConfigError("Tushare 必须用 --symbols 指定标的（如 000001.SZ,600000.SH），避免全市场逐票拉取")
+    pit_index = (pit_index or "").strip().upper()
+    if provider.name == "tushare" and not syms and not pit_index:
+        raise ConfigError("Tushare 必须用 --symbols 或 --pit-index 指定标的/时点股票池，避免全市场逐票拉取")
+    if pit_index and provider.name != "tushare":
+        raise ConfigError("--pit-index 历史时点股票池目前仅支持 Tushare provider")
     if provider.name in ("synthetic", "csv"):
         df = provider.fetch(start, end, symbols=syms)
         store = ParquetStore(settings.data_dir)
@@ -81,7 +85,7 @@ def _load_bars(settings: Settings, provider_override: Optional[str] = None,
     online_root = settings.data_dir / provider.name
     store = ParquetStore(online_root)
     meta_path = online_root / "cache_meta.json"
-    needed = set(syms or []) | {settings.data.benchmark}
+    pit_path = online_root / "pit_members.csv"
     expected_sessions = set(TradingCalendar().sessions(start, end))
     meta: Dict[str, Any] = {}
     if meta_path.exists():
@@ -89,22 +93,63 @@ def _load_bars(settings: Settings, provider_override: Optional[str] = None,
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except Exception:
             meta = {}
-    cache_ok = (
+    base_cache_ok = (
         meta.get("start") == start.isoformat()
         and meta.get("end") == end.isoformat()
         and meta.get("adj_policy") == settings.data.adj_policy
         and meta.get("price_basis_version") == 2
+        and meta.get("field_basis_version") == 2
+        and meta.get("pit_index", "") == pit_index
+    )
+    pit_snaps: Optional[pd.DataFrame] = None
+    if base_cache_ok and pit_index and pit_path.exists():
+        try:
+            snap = pd.read_csv(pit_path)
+            snap["as_of"] = pd.to_datetime(snap["as_of"]).dt.date
+            snap["symbol"] = snap["symbol"].astype(str)
+            pit_snaps = snap
+        except Exception:
+            pit_snaps = None
+    if pit_index and pit_snaps is not None and not pit_snaps.empty:
+        allowed_members = set(pit_snaps["symbol"].astype(str))
+        if syms:
+            allowed_members &= set(syms)
+        needed = allowed_members | {settings.data.benchmark}
+    else:
+        needed = set(syms or []) | {settings.data.benchmark}
+    cache_ok = (
+        base_cache_ok
         and needed.issubset(set(meta.get("symbols", [])))
         and expected_sessions.issubset(set(store.list_partitions()))
     )
     if cache_ok:
         existing = store.read_bars(start, end)
         if not existing.empty:
-            return existing
+            existing.attrs["provenance"] = dict(meta.get("provenance", {}) or {})
+            result = attach_index_membership(existing, pit_snaps) if pit_index and pit_snaps is not None else existing
+            result.attrs.update(existing.attrs)
+            return result
     if online_root.exists():
         shutil.rmtree(online_root, ignore_errors=True)
     store = ParquetStore(online_root)
+    if provider.name == "tushare" and pit_index:
+        if pit_snaps is None:
+            pit_snaps = provider.fetch_index_members(pit_index, start, end)
+            if not pit_snaps.empty and syms:
+                pit_snaps = pit_snaps[pit_snaps["symbol"].astype(str).isin(set(syms))].reset_index(drop=True)
+        if pit_snaps.empty:
+            raise DataError(f"PIT 指数 {pit_index} 在样本区间内没有成分快照")
+        syms = sorted(set(pit_snaps["symbol"].astype(str)))
     df = provider.fetch(start, end, symbols=syms)
+    provenance = dict(getattr(provider, "last_provenance", {}) or
+                      getattr(df, "attrs", {}).get("provenance", {}) or {})
+    if pit_index:
+        provenance["universe_source"] = f"pit_index:{pit_index}"
+    elif provider.name == "tushare":
+        provenance.setdefault("universe_source", "fixed_symbols")
+    df.attrs["provenance"] = provenance
+    if pit_index and pit_snaps is not None:
+        pit_snaps.to_csv(pit_path, index=False)
     store.write_bars(df, mode="append")
     meta_path.write_text(json.dumps({
         "provider": provider.name,
@@ -113,11 +158,16 @@ def _load_bars(settings: Settings, provider_override: Optional[str] = None,
         "symbols": sorted(df["symbol"].astype(str).unique()),
         "adj_policy": settings.data.adj_policy,
         "price_basis_version": 2,
+        "field_basis_version": 2,
+        "pit_index": pit_index,
+        "provenance": provenance,
         "sessions": len(expected_sessions),
         "rows": int(len(df)),
         "fetched_at": datetime.now().isoformat(timespec="seconds"),
     }, ensure_ascii=False, indent=2), encoding="utf-8")
-    return df
+    result = attach_index_membership(df, pit_snaps) if pit_index and pit_snaps is not None else df
+    result.attrs.update(df.attrs)
+    return result
 
 
 def _prepare(settings: Settings) -> None:
@@ -125,8 +175,8 @@ def _prepare(settings: Settings) -> None:
 
 
 def _run_backtest(settings: Settings, provider_override: Optional[str], csv_dir: Optional[str],
-                  symbols: Optional[str] = None):
-    df = _load_bars(settings, provider_override, csv_dir, symbols)
+                  symbols: Optional[str] = None, pit_index: Optional[str] = None):
+    df = _load_bars(settings, provider_override, csv_dir, symbols, pit_index=pit_index)
     quality = validate_bars(df)
     quality.raise_if_errors()
     cls = StrategyRegistry.get(settings.strategy.name)
@@ -139,7 +189,8 @@ def cmd_backtest(args) -> int:
     settings = load_settings(args.config, overrides=_cli_overrides(args))
     _prepare(settings)
     df, quality, strategy, result = _run_backtest(settings, args.provider, args.csv_dir,
-                                                  getattr(args, "symbols", None))
+                                                  getattr(args, "symbols", None),
+                                                  pit_index=getattr(args, "pit_index", None))
     m = result.metrics
     _out(f"策略: {result.strategy_name} / {result.rule_version}  config={result.config_hash}")
     _out(f"数据: {len(df)} 行, {df['symbol'].nunique()} 标的, {df['trade_date'].min()} ~ {df['trade_date'].max()}")
@@ -257,10 +308,15 @@ def _gate_evidence(settings, strategy, result, df, registry, perturbation, args)
     if getattr(args, "with_walkforward", False):
         oos_report = run_walkforward_validation(settings, df, type(strategy), run_backtest)
     provider_name = getattr(args, "provider", None) or settings.data.provider
+    base_prov = dict((getattr(df, "attrs", {}) or {}).get("provenance", {}) or {})
+    pit_arg = str(getattr(args, "pit_index", None) or "").strip().upper()
     provenance = {
-        "st_source": "current_name" if provider_name == "tushare" else "not_applicable",
-        "industry_source": "current_classification" if provider_name == "tushare" else "not_applicable",
-        "price_source": "qfq_adjusted" if settings.data.adj_policy in {"qfq", "hfq"} else "unadjusted",
+        "st_source": base_prov.get("st_source", "current_name" if provider_name == "tushare" else "not_applicable"),
+        "industry_source": base_prov.get("industry_source",
+                                          "current_classification" if provider_name == "tushare" else "not_applicable"),
+        "price_source": base_prov.get("price_source",
+                                       "qfq_adjusted" if settings.data.adj_policy in {"qfq", "hfq"} else "unadjusted"),
+        "universe_source": f"pit_index:{pit_arg}" if pit_arg else base_prov.get("universe_source", "fixed_symbols"),
     }
     data_contract = evaluate_data_contract(df, provider_name, settings.data.benchmark,
                                            adj_policy=settings.data.adj_policy,
@@ -277,7 +333,8 @@ def cmd_validate(args) -> int:
     _prepare(settings)
     args._run_started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     df, quality, strategy, result = _run_backtest(settings, args.provider, args.csv_dir,
-                                                  getattr(args, "symbols", None))
+                                                  getattr(args, "symbols", None),
+                                                  pit_index=getattr(args, "pit_index", None))
     perturbation = None
     if args.with_perturbation:
         _out("正在运行参数扰动测试（±20%，需要数次回测）...")
@@ -362,7 +419,8 @@ def cmd_paper(args) -> int:
     if args.enable:
         settings.paper.enabled = True
     _prepare(settings)
-    df = _load_bars(settings, args.provider, args.csv_dir, getattr(args, "symbols", None))
+    df = _load_bars(settings, args.provider, args.csv_dir,
+                    getattr(args, "symbols", None), pit_index=getattr(args, "pit_index", None))
     cls = StrategyRegistry.get(settings.strategy.name)
     strategy = cls(settings.strategy.params)
     engine = PaperEngine(settings, strategy)
@@ -454,6 +512,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--strategy", default=None)
         sp.add_argument("--provider", default=None)
         sp.add_argument("--symbols", default=None, help="逗号分隔的标的列表，例如 000001.SZ,600000.SH")
+        sp.add_argument("--pit-index", dest="pit_index", default=None,
+                        help="可选：历史时点指数成分池，例如 000300.SH（使用月度 index_weight 快照）")
         sp.add_argument("--csv-dir", default=None)
 
     sp = sub.add_parser("demo", help="合成数据端到端演示：回测 + 门禁 + 报告")

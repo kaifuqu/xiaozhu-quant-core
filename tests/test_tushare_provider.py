@@ -7,8 +7,10 @@ from datetime import date
 import pandas as pd
 import pytest
 
+from xq.config import UniverseConfig
 from xq.data.contract import evaluate_data_contract
 from xq.data.provider import TushareProvider
+from xq.data.universe import attach_index_membership, filter_universe
 
 
 class _FakePro:
@@ -82,6 +84,19 @@ class _FakePro:
         return pd.DataFrame([{"cal_date": "20240102", "is_open": 1},
                              {"cal_date": "20240103", "is_open": 1}])
 
+    def index_weight(self, **kwargs):
+        self._record("index_weight", kwargs)
+        if "202401" in str(kwargs.get("start_date", "")):
+            return pd.DataFrame([
+                {"trade_date": "20240131", "con_code": "000001.SZ", "weight": 1.0},
+                {"trade_date": "20240131", "con_code": "600000.SH", "weight": 2.0},
+            ])
+        if "202402" in str(kwargs.get("start_date", "")):
+            return pd.DataFrame([
+                {"trade_date": "20240229", "con_code": "000001.SZ", "weight": 1.0},
+            ])
+        return pd.DataFrame()
+
 
 def test_tushare_qfq_fields_and_benchmark():
     pro = _FakePro()
@@ -110,6 +125,59 @@ def test_tushare_stock_basic_covers_all_statuses():
     provider.fetch(date(2024, 1, 2), date(2024, 1, 3), ["000001.SZ"])
     statuses = {kw.get("list_status") for name, kw in pro.calls if name == "stock_basic"}
     assert statuses == {"L", "P", "D", "G", "UN"}
+
+
+def test_tushare_pit_membership_monthly_and_next_trading_day():
+    pro = _FakePro()
+    provider = TushareProvider(token="test", index_code="000300.SH", adj_policy="qfq",
+                               calls_per_minute=10**9, pro=pro)
+    snaps = provider.fetch_index_members("000300.SH", date(2024, 1, 2), date(2024, 2, 29))
+    assert {d for d in snaps["as_of"]} == {date(2024, 1, 31), date(2024, 2, 29)}
+    index_calls = [kw for name, kw in pro.calls if name == "index_weight"]
+    assert len(index_calls) == 2
+    assert all(kw.get("index_code") == "399300.SZ" for kw in index_calls)
+
+    rows = []
+    for d in (date(2024, 1, 31), date(2024, 2, 1), date(2024, 3, 1)):
+        for sym in ("000001.SZ", "600000.SH"):
+            rows.append({"trade_date": d, "symbol": sym, "open": 10.0, "high": 10.5,
+                         "low": 9.8, "close": 10.0})
+    mapped = attach_index_membership(pd.DataFrame(rows), snaps)
+    jan = mapped[mapped["trade_date"] == date(2024, 1, 31)]
+    feb = mapped[mapped["trade_date"] == date(2024, 2, 1)]
+    mar = mapped[mapped["trade_date"] == date(2024, 3, 1)]
+    assert not jan["in_index"].any()
+    assert feb.set_index("symbol")["in_index"].to_dict() == {"000001.SZ": True, "600000.SH": True}
+    assert mar.set_index("symbol")["in_index"].to_dict() == {"000001.SZ": True, "600000.SH": False}
+    cfg = UniverseConfig(min_market_cap=0, min_listing_days=0, min_price=0,
+                         exclude_st=False, exclude_suspended=False)
+    filtered, stats = filter_universe(mar, cfg)
+    assert filtered["symbol"].tolist() == ["000001.SZ"]
+    assert stats.rejected["index_membership"] == 1
+
+
+def test_tushare_historical_st_and_industry_are_asof():
+    pro = _FakePro()
+    pro.namechange = lambda **kwargs: pd.DataFrame([
+        {"ts_code": "000001.SZ", "name": "*ST测试", "start_date": "20240101", "end_date": "20240102"},
+        {"ts_code": "000001.SZ", "name": "平安银行", "start_date": "20240103", "end_date": None},
+    ])
+    pro.index_member_all = lambda **kwargs: pd.DataFrame([
+        {"ts_code": "000001.SZ", "l1_name": "旧行业", "in_date": "20200101", "out_date": "20240102"},
+        {"ts_code": "000001.SZ", "l1_name": "银行", "in_date": "20240103", "out_date": None},
+    ])
+    provider = TushareProvider(token="test", index_code="000300.SH", adj_policy="qfq",
+                               calls_per_minute=10**9, pro=pro)
+    df = provider.fetch(date(2024, 1, 2), date(2024, 1, 3), ["000001.SZ"])
+    stock = df[df["symbol"] == "000001.SZ"].sort_values("trade_date")
+    assert stock["is_st"].tolist() == [True, False]
+    assert stock["industry"].tolist() == ["旧行业", "银行"]
+    prov = df.attrs["provenance"]
+    assert prov["st_source"] == "historical_pit"
+    assert prov["industry_source"] == "historical_pit"
+    contract = evaluate_data_contract(df, "tushare", "000300.SH", adj_policy="qfq", provenance=prov)
+    assert not any("ST 状态来源" in w for w in contract["warnings"])
+    assert not any("行业分类来源" in w for w in contract["warnings"])
 
 
 def test_tushare_data_contract_passes_with_stock_and_benchmark():

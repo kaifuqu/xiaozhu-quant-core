@@ -199,8 +199,82 @@ class TushareProvider(DataProvider):
             return pd.concat(frames, ignore_index=True).drop_duplicates("ts_code")
         return pd.DataFrame(columns=self._BASIC_FIELDS.split(","))
 
+    def fetch_index_members(self, index_code: Optional[str], start: date, end: date) -> pd.DataFrame:
+        """读取指数历史成分快照（月度 index_weight），用于 point-in-time 股票池。"""
+        code = str(index_code or self.index_code or "")
+        if not code:
+            raise DataError("PIT 股票池缺少指数代码")
+        code = {"000300.SH": "399300.SZ", "000905.SH": "399905.SZ"}.get(code, code)
+        pro = self._client()
+        frames: List[pd.DataFrame] = []
+        for period in pd.period_range(start=start, end=end, freq="M"):
+            m_start = max(start, period.start_time.date())
+            m_end = min(end, period.end_time.date())
+            raw = self._call(pro.index_weight, index_code=code,
+                             start_date=m_start.strftime("%Y%m%d"), end_date=m_end.strftime("%Y%m%d"),
+                             fields="trade_date,con_code,weight")
+            if raw is not None and not raw.empty:
+                frames.append(raw.copy())
+        if not frames:
+            return pd.DataFrame(columns=["as_of", "symbol", "weight"])
+        out = pd.concat(frames, ignore_index=True)
+        if "trade_date" not in out.columns or "con_code" not in out.columns:
+            raise DataError("index_weight 缺少 trade_date/con_code 字段")
+        out["as_of"] = pd.to_datetime(out["trade_date"], errors="coerce").dt.date
+        out["symbol"] = out["con_code"].astype(str)
+        out["weight"] = pd.to_numeric(out.get("weight"), errors="coerce").fillna(0.0)
+        out = out.dropna(subset=["as_of"]).drop_duplicates(["as_of", "symbol"], keep="last")
+        return out[["as_of", "symbol", "weight"]].sort_values(["as_of", "symbol"]).reset_index(drop=True)
+
+    def _name_history(self, pro, sym: str) -> Optional[pd.DataFrame]:
+        fn = getattr(pro, "namechange", None)
+        if not callable(fn):
+            return None
+        raw = self._call(fn, ts_code=sym,
+                         fields="ts_code,name,start_date,end_date,ann_date,change_reason")
+        if raw is None or raw.empty or "name" not in raw.columns or "start_date" not in raw.columns:
+            return None
+        out = raw.copy()
+        out["start_date"] = pd.to_datetime(out["start_date"], errors="coerce", format="%Y%m%d").dt.date
+        end_raw = out["end_date"] if "end_date" in out.columns else pd.Series([None] * len(out), index=out.index)
+        out["end_date"] = pd.to_datetime(end_raw, errors="coerce").dt.date
+        out["end_date"] = out["end_date"].fillna(date.max)
+        out["is_st"] = out["name"].astype(str).str.upper().str.contains("ST", regex=False)
+        out = out.dropna(subset=["start_date"])
+        return out[["start_date", "end_date", "is_st"]].sort_values("start_date").reset_index(drop=True)
+
+    def _industry_history(self, pro, sym: str) -> Optional[pd.DataFrame]:
+        fn = getattr(pro, "index_member_all", None)
+        if not callable(fn):
+            return None
+        raw = self._call(fn, ts_code=sym)
+        if raw is None or raw.empty or "l1_name" not in raw.columns or "in_date" not in raw.columns:
+            return None
+        out = raw.copy()
+        out["start_date"] = pd.to_datetime(out["in_date"], errors="coerce", format="%Y%m%d").dt.date
+        end_raw = out["out_date"] if "out_date" in out.columns else pd.Series([None] * len(out), index=out.index)
+        out["end_date"] = pd.to_datetime(end_raw, errors="coerce").dt.date
+        out["end_date"] = out["end_date"].fillna(date.max)
+        out["industry_value"] = out["l1_name"].astype(str)
+        out = out.dropna(subset=["start_date"])
+        return out[["start_date", "end_date", "industry_value"]].sort_values("start_date").reset_index(drop=True)
+
     @staticmethod
-    def _to_date(df: pd.DataFrame) -> pd.DataFrame:
+    def _interval_asof(dates: pd.Series, intervals: Optional[pd.DataFrame],
+                       value_col: str, default: Any) -> list[Any]:
+        if intervals is None or intervals.empty:
+            return [default] * len(dates)
+        records = list(intervals.sort_values("start_date").itertuples(index=False))
+        out: list[Any] = []
+        for d in dates:
+            chosen = None
+            for rec in records:
+                if rec.start_date <= d <= rec.end_date:
+                    chosen = getattr(rec, value_col)
+            out.append(default if chosen is None else chosen)
+        return out
+
+    def _to_date(self, df: pd.DataFrame) -> pd.DataFrame:
         if df is None or df.empty or "trade_date" not in df.columns:
             return df
         out = df.copy()
@@ -236,9 +310,18 @@ class TushareProvider(DataProvider):
             if len(keep) > 1:
                 df = df.merge(db[keep], on="trade_date", how="left")
 
-        df["industry"] = meta.get("industry", "unknown") or "unknown"
+        industry_hist = getattr(self, "_industry_intervals", {}).get(sym)
+        default_industry = meta.get("industry", "unknown") or "unknown"
+        if industry_hist is not None and not industry_hist.empty:
+            df["industry"] = self._interval_asof(df["trade_date"], industry_hist, "industry_value", default_industry)
+        else:
+            df["industry"] = default_industry
         name = str(meta.get("name", "") or "")
-        df["is_st"] = "ST" in name.upper()
+        st_hist = getattr(self, "_st_intervals", {}).get(sym)
+        if st_hist is not None and not st_hist.empty:
+            df["is_st"] = self._interval_asof(df["trade_date"], st_hist, "is_st", False)
+        else:
+            df["is_st"] = "ST" in name.upper()
         list_date = str(meta.get("list_date", "") or "")
         try:
             df["listing_days"] = (pd.to_datetime(df["trade_date"]) - pd.to_datetime(list_date)).dt.days
@@ -360,6 +443,28 @@ class TushareProvider(DataProvider):
         stock_syms = [s for s in requested if s not in index_codes]
         if not stock_syms and not index_codes:
             raise DataError("Tushare 没有可用标的")
+        self._st_intervals = {}
+        self._industry_intervals = {}
+        self.last_provenance = {}
+        st_available = callable(getattr(pro, "namechange", None))
+        ind_available = callable(getattr(pro, "index_member_all", None))
+        for sym in stock_syms:
+            if st_available:
+                try:
+                    self._st_intervals[sym] = self._name_history(pro, sym)
+                except Exception:
+                    st_available = False
+                    self._st_intervals[sym] = None
+            else:
+                self._st_intervals[sym] = None
+            if ind_available:
+                try:
+                    self._industry_intervals[sym] = self._industry_history(pro, sym)
+                except Exception:
+                    ind_available = False
+                    self._industry_intervals[sym] = None
+            else:
+                self._industry_intervals[sym] = None
         start_s, end_s = start.strftime("%Y%m%d"), end.strftime("%Y%m%d")
         if len(stock_syms) <= 120:
             frames = self._per_symbol(pro, stock_syms, start_s, end_s, info)
@@ -373,7 +478,34 @@ class TushareProvider(DataProvider):
             raise DataError("Tushare 返回空数据")
         data = pd.concat(frames, ignore_index=True)
         data = data.drop_duplicates(["symbol", "trade_date"], keep="last")
-        return data.sort_values(["trade_date", "symbol"]).reset_index(drop=True)
+
+        index_set = set(index_codes)
+        fetched_stock = {str(s) for s in data["symbol"].astype(str) if str(s) not in index_set}
+        st_ok = sum(1 for s in fetched_stock
+                    if self._st_intervals.get(s) is not None and not self._st_intervals[s].empty)
+        ind_ok = sum(1 for s in fetched_stock
+                     if self._industry_intervals.get(s) is not None and not self._industry_intervals[s].empty)
+
+        def _coverage_source(total: int, ok: int, fallback: str, partial: str = "partial_historical_pit") -> str:
+            if total <= 0:
+                return "not_applicable"
+            if ok == total:
+                return "historical_pit"
+            if ok > 0:
+                return partial
+            return fallback
+
+        provenance = {
+            "provider": "tushare",
+            "st_source": _coverage_source(len(fetched_stock), st_ok, "current_name"),
+            "industry_source": _coverage_source(len(fetched_stock), ind_ok, "current_classification"),
+            "price_source": f"{self.adj_policy}_adjusted" if self.adj_policy in {"qfq", "hfq"} else "unadjusted",
+            "universe_source": "fixed_symbols",
+        }
+        self.last_provenance = provenance
+        result = data.sort_values(["trade_date", "symbol"]).reset_index(drop=True)
+        result.attrs["provenance"] = provenance
+        return result
 
 
 class AkshareProvider(DataProvider):

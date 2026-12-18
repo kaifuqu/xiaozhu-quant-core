@@ -235,7 +235,7 @@ Agent 是**只读研究助理**，不是交易员：
 - **快照与回滚**：`xq config snapshot` 生成带 hash 快照；`xq config rollback --snapshot <hash>` 一行回滚。
 - **账本**：`ledger/*.jsonl` 每条记录有 `seq`、`ts`、`digest`；`verify_chain` 可检测顺序断裂与篡改。
 - **体检**：`xq doctor` 检查配置、日历、数据新鲜度、磁盘、快照、心跳。
-- **测试**：审计与优化修复后 46 项测试全部通过，覆盖费用、T+1、涨跌停、止损优先、TWR、指标、门禁 fail-closed、配置校验、预注册、交易日历、非交易日数据、印花税分界、store 全列校验、引擎股票池过滤、模拟盘增量幂等、Tushare qfq/字段/状态/数据契约、GUI 命令白名单与报告数据来源声明、账本崩溃恢复、实验族计数、walk-forward 加固、趋势特征因果预计算与 Agent 入场证据。
+- **测试**：审计与优化修复后 48 项测试全部通过，覆盖费用、T+1、涨跌停、止损优先、TWR、指标、门禁 fail-closed、配置校验、预注册、交易日历、非交易日数据、印花税分界、store 全列校验、引擎股票池过滤、模拟盘增量幂等、Tushare qfq/字段/状态/数据契约、GUI 命令白名单与报告数据来源声明、账本崩溃恢复、实验族计数、walk-forward 加固、趋势特征因果预计算、Agent 入场证据、历史 ST/行业 as-of 与指数成分快照 PIT。
 
 ---
 
@@ -266,7 +266,7 @@ Agent 是**只读研究助理**，不是交易员：
 - 样本：2021-01-04 ~ 2025-12-31，固定 80 只大市值股票 + 000300.SH 基准
 - 结果：225 笔平仓、142 个独立信号日，总收益 -14.63%，CAGR -3.12%，最大回撤 -16.78%，PF 0.672，期望 -0.7677%/笔，跑输沪深300约 2.52pp
 - 样本外：132 笔，期望 -0.3941%，PF 0.841，正期望折 0/5，最差折回撤 -6.72%，折均超额 -7.52%
-- 门禁：`REJECT`。`min_sample_years` 已 PASS（4.9884 年，允许 0.02 年取整误差），`data_contract` 与 `preregistered` 均 PASS
+- 门禁：`REJECT`。`min_sample_years` 已 PASS（4.9884 年，允许 0.02 年取整误差），`data_contract` 与 `preregistered` 均 PASS；`data_contract` 仅保留固定股票池选择偏差 warning
 - 未通过：`yearly_stability`、`pessimistic_expectancy>0`、`profit_factor`、`bootstrap_ci_lower>0`、`benchmark_excess>0`、`param_robustness`、`multiple_testing`、`oos_walkforward`、`human_live_approval`
 - 结论：**`trend_breakout` 已判死，不再在同一数据和同一假设上扫参数“救活”。** 下一步只换更少参数、更慢、机制更清楚的新假设，重新预注册后再判。
 
@@ -274,12 +274,12 @@ Agent 是**只读研究助理**，不是交易员：
 
 ## 11. 已知局限
 
-1. **真实数据适配器仍有缺口**：Tushare 已接入 `adj_factor`、`daily_basic`、L/P/D/G/UN 股票状态、qfq/hfq 复权与限流，但历史逐日 ST、停牌日完整行、单票超过 6000 行的分页、财务 PIT 与指数成分历史仍未完成；AkShare 仍是基础行情适配器。它们目前可用于真实数据的“第一轮判卷”，但不能声称已经解决 PIT/幸存者偏差。
+1. **真实数据适配器的剩余缺口**：Tushare 已接入 `adj_factor`、`daily_basic`、L/P/D/G/UN 股票状态、历史 `namechange` ST 区间、`index_member_all` 行业区间、`index_weight` 历史成分快照、qfq/hfq 复权与限流；但停牌日完整行、单票超过 6000 行的分页、财务 PIT 仍需补齐。AkShare 仍是基础行情适配器，不能声称已经解决所有 PIT/幸存者偏差。
 2. **特征缓存覆盖仍有限**：趋势策略已改为一次性因果特征预计算，逐日仅读当前行；通用策略的特征缓存尚未抽象到所有策略，全市场 5000 标的仍需进一步内存优化。
 3. **门禁防伪造不是密码学级别**：有 trades 交叉校验、配置/规则一致性检查与账本记录，但没有外部签名。个人系统的正确防线是“不自动下单 + 人工批准”。
 4. **模拟盘仍非券商级仿真**：没有部分成交、冲击成本、盘口流动性建模；它验证的是策略逻辑与纪律，不是执行微观结构。
 5. **合成数据只用于闭环验证**：任何数值都不能当真实收益预期。
-6. **ST 与行业分类不是历史逐日 PIT**：当前 Tushare 适配器按 `stock_basic` 的当前名称识别 ST、按当前行业分类聚合；回测存在轻微前视。严格 PIT 需要历史 ST/风险警示表、行业分类版本与指数成分历史。
+6. **PIT 数据覆盖与默认股票池**：Tushare 适配器已接入 `namechange` 历史 ST 与 `index_member_all` 行业区间，能按交易日回填 `historical_pit`；接口缺失时回退当前值并在 provenance 中 warning。历史指数成分池可通过 `--pit-index` 启用并按下一交易日生效；默认固定 80 只列表仍标为 `fixed_symbols`，存在选择偏差。财务 PIT 与行业分类版本仍需后续补齐。
 7. **qfq 涨跌停已按原始 pre_close 口径修复**：Bar 携带 `adj_scale`，涨跌停先用原始 `pre_close` 计算，再换算回复权尺度用于撮合；旧缓存已由 `price_basis_version=2` 强制失效重建。
 8. **放行数据源以 Tushare 为主**：Akshare 路径在 `adj_factor` 缺失时不会通过 `data_contract`，这是 fail-closed 设计；CSV 仍需提供完整复权/状态字段。GUI 只做本机只读展示与命令启动，不提供下单或放宽门禁入口。
 
@@ -289,7 +289,7 @@ Agent 是**只读研究助理**，不是交易员：
 
 - **P0（已完成）**：交易日历、股票池接入引擎、熔断恢复、同日挂单预留、策略异常不吞、印花税按日期。
 - **P1（已完成）**：门禁交叉校验、预注册/OOS/多重检验/人工批准接线、价格夹逼、hold_days 统一、store 全列校验、模拟盘增量、Tushare qfq/字段/状态/限流。
-- **P2（下一阶段）**：历史 ST 状态、停牌日完整行、Tushare 长区间分页、财务 PIT/指数成分历史、特征预计算与缓存、部分成交/冲击成本模型、通知与 24×7 运维（可选）。
+- **P2（下一阶段）**：停牌日完整行、Tushare 长区间分页、财务 PIT、通用策略特征缓存抽象、部分成交/冲击成本模型、通知与 24×7 运维（可选）。
 
 ---
 

@@ -34,6 +34,7 @@ cd D:\xiaozhu
 py -3.11 -m pytest                       # 运行测试
 py -3.11 -m xq demo                     # 合成数据端到端演示（回测 + 门禁 + 报告）
 py -3.11 -m xq validate --with-perturbation --with-walkforward
+py -3.11 -m xq validate --provider tushare --pit-index 000300.SH --with-perturbation --with-walkforward --stem pit_validate
 py -3.11 -m xq agent brief --stem demo  # 只读研究简报 + 审查卡
 py -3.11 -m xq doctor                   # 体检
 py -3.11 -m xq config snapshot          # 配置快照

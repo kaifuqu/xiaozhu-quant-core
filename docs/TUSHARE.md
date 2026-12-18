@@ -48,13 +48,14 @@ py -3.11 -m xq validate --provider tushare --symbols 000001.SZ,600000.SH --start
 
 ## 4. 仍然存在的限制
 
-- `is_st` 目前基于 `stock_basic` 当前名称中的 “ST”，**不是历史逐日 ST 状态**；严格 PIT 回测需再接 `st_stock`/ST 风险警示板历史。
+- `is_st` 与 `industry` 已优先按 `namechange` / `index_member_all` 的历史区间逐日回填（`historical_pit`）；接口无数据或失败时回退当前值，并在数据契约 provenance 中明确标记为 warning。
+- `index_weight` 月度快照已接为可选 PIT 股票池（`--pit-index 000300.SH`），快照日收盘后下一交易日生效；默认固定 80 只列表仍是固定股票池，会显示选择偏差 warning。
 - 停牌日不出现在 Tushare `daily` 中；本适配器不会伪造停牌日 OHLC，引擎按“无当日 bar + 最近收盘估值”处理。若需要完整停牌行，需要再接 `suspend_d`。
 - 单票单次最多 6000 行；当前未做 offset 分页，适用约 23 年以内日线。更长区间需要分页。
 - `qfq/hfq` 只调整 OHLC 与 `pre_close`；成交额/成交量保持原始口径。
 - qfq/hfq 涨跌停口径已改为先按不复权 `pre_close` 舍入到 0.01 元，再换算回复权尺度用于撮合；数据与缓存带 `adj_scale`，旧缓存通过 `price_basis_version` 失效重建。
 - Akshare 在 `adj_factor` 缺失时不会通过 `data_contract`，放行路径应优先使用 Tushare 或字段完整的 CSV。
-- 财务 PIT、指数成分历史、行业分类版本尚未接入；这些仍是接真实判卷前的 P2 项。
+- 财务 PIT 与历史行业分类的完整覆盖尚未接入；PIT 字段缺失时仍会回退并在 provenance 中警告。
 
 ## 5. 验证记录
 
